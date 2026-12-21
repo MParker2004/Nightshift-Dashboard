@@ -1,0 +1,90 @@
+.app {
+    --deep: #1b0f4b;
+    --tile: #33227a;
+    --accent: #ff8fa8;
+    --soft: #d3c9f5;
+    --card: #f3f0fb;
+    --count: #3a1fa8;
+    --ink: #170d38;
+    min-height: 100vh;
+    transition: background 0.3s;
+}
+
+.app.home {
+    --deep: #0b3d3a;
+    --tile: #135c56;
+    --accent: #7ff0c8;
+    --soft: #c5f5e8;
+    --card: #e8faf5;
+    --count: #0e8f7a;
+    --ink: #0a2b28;
+}
+
+body {
+    margin: 0;
+    font-family: "Hanken Grotesk", system-ui, sans-serif;
+    background: #ffffff;
+    color: var(--ink);
+}
+
+header {
+    background: var(--deep);
+    color: #ffffff;
+    padding: 32px 24px;
+}
+
+h1 {
+    margin: 0 0 4px;
+    font-size: 48px;
+}
+
+h2{
+    margin: 0 0 20px;
+    font-weight: 400;
+    color: var(--soft);
+}
+
+nav button {
+    font: inherit;
+    font-size: 17px;
+    padding: 10px 20px;
+    margin-right: 6px;
+    border: 0;
+    border-radius: 10px;
+    background: var();
+    color: #ffffff;
+    cursor: pointer;
+}
+
+nav button.active {
+    background: var(--accent);
+    color: var(--ink);
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 14px;
+    padding: 24px;
+}
+
+.card {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 20px;
+}
+
+.count {
+    font-size: 40px;
+    font-weight: 700;
+    color: var(--count);
+}
+
+.card h3 {
+    margin: 6px 0 2px;
+}
+
+.card p {
+    margin: 0;
+    color: #574e74;
+}

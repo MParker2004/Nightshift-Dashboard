@@ -1,0 +1,12 @@
+[
+    { "name": "Email", "waiting": 3, "mode": "Work" },
+    { "name": "Paperwork", "waiting": 1, "mode": "Work" },
+    { "name": "Job Hunter", "waiting": 2, "mode": "Work" },
+    { "name": "Social Scout", "waiting": 2, "mode": "Work" },
+
+    { "name": "Home Email", "waiting": 2, "mode": "Home" },
+    { "name": "Recreational Schedule", "waiting": 2, "mode": "Home" },
+    { "name": "Bills", "waiting": 1, "mode": "Home" }
+    
+
+]
