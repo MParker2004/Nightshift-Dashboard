@@ -1,10 +1,11 @@
 use leptos::prelude::*;
 use gloo_storage::{LocalStorage, Storage};
-use serde::Deserialize;
-use std::collections::HashSet;
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
-const DATA_REPO: &str = "MParker2004/nightshift-data";
 const TOKEN_KEY: &str = "nightshift-token";
+const REPO_KEY: &str = "nightshift-repo";
 const DONE_KEY: &str = "nightshift-done";
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]
@@ -15,11 +16,24 @@ enum Mode {
 
 #[derive(Clone, Deserialize)]
 struct Item {
+    id: Option<String>,
     title: String,
     detail: String,
     tag: Option<String>,
     body: Option<String>,
     link: Option<String>,
+    draft: Option<String>,
+    draft_id: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Action {
+    kind: String,
+    agent: String,
+    item: String,
+    draft_id: Option<String>,
+    text: Option<String>,
+    at: String,
 }
 
 #[derive(Clone, Deserialize)]
@@ -30,14 +44,31 @@ struct Agent {
     items: Vec<Item>,
 }
 
-async fn load_agents(token: Option<String>) -> Result<Vec<Agent>, String> {
-    let request = match token {
-        Some(token) => gloo_net::http::Request::get(&format!(
-            "https://api.github.com/repos/{DATA_REPO}/contents/agents.json"
+#[derive(Clone, PartialEq)]
+struct Connection {
+    repo: String,
+    token: String,
+}
+
+fn valid_repo(repo: &str) -> bool {
+    let parts: Vec<&str> = repo.split('/').collect();
+    parts.len() == 2
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && part != &"."
+                && part != &".."
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+        })
+}
+
+async fn load_file<T: serde::de::DeserializeOwned>(connection: Option<Connection>, file: &str) -> Result<T, String> {
+    let request = match &connection {
+        Some(Connection { repo, token }) => gloo_net::http::Request::get(&format!(
+            "https://api.github.com/repos/{repo}/contents/{file}"
         ))
         .header("Authorization", &format!("Bearer {token}"))
         .header("Accept", "application/vnd.github.raw+json"),
-        None => gloo_net::http::Request::get("agents.json"),
+        None => gloo_net::http::Request::get(file),
     };
     let response = request
         .send()
@@ -46,13 +77,48 @@ async fn load_agents(token: Option<String>) -> Result<Vec<Agent>, String> {
     match response.status() {
         200 => {}
         401 => return Err(String::from("Your key was refused. It may have expired, so make a new one.")),
-        404 => return Err(format!("Couldn't find agents.json in {DATA_REPO}. Check the repo name, and that your key can read it.")),
+        404 => return Err(format!("Couldn't find {file} in your data repo. Check the repo name, and that your key can read it.")),
         code => return Err(format!("GitHub said no (error {code}).")),
     }
     response
-        .json::<Vec<Agent>>()
+        .json::<T>()
         .await
-        .map_err(|error| format!("agents.json has a mistake in it, so it couldn't be read: {error}"))
+        .map_err(|error| format!("{file} has a mistake in it, so it couldn't be read: {error}"))
+}
+
+async fn load_agents(connection: Option<Connection>) -> Result<Vec<Agent>, String> {
+    load_file(connection, "agents.json").await
+}
+
+async fn load_done(connection: Option<Connection>) -> Vec<String> {
+    load_file(connection, "done.json").await.unwrap_or_default()
+}
+
+async fn send_action(connection: Connection, action: Action) -> Result<(), String> {
+    let Connection { repo, token } = connection;
+    let json = serde_json::to_string(&action).map_err(|_| String::from("Couldn't build the request."))?;
+    let content = base64::engine::general_purpose::STANDARD.encode(json);
+    let stamp = js_sys::Date::now() as u64;
+    let suffix = (js_sys::Math::random() * 1_000_000.0) as u64;
+    let url = format!("https://api.github.com/repos/{repo}/contents/actions/{stamp}-{suffix}.json");
+    let body = serde_json::json!({
+        "message": format!("Nightshift: {} for {}", action.kind, action.agent),
+        "content": content,
+    });
+    let response = gloo_net::http::Request::put(&url)
+        .header("Authorization", &format!("Bearer {token}"))
+        .header("Accept", "application/vnd.github+json")
+        .json(&body)
+        .map_err(|_| String::from("Couldn't build the request."))?
+        .send()
+        .await
+        .map_err(|_| String::from("Couldn't reach GitHub. Check your connection."))?;
+    match response.status() {
+        200 | 201 => Ok(()),
+        401 => Err(String::from("Your key was refused. It may have expired.")),
+        403 | 404 => Err(String::from("Your key can't write to the data repo. Make a key with Contents: Read and write.")),
+        code => Err(format!("GitHub said no (error {code}).")),
+    }
 }
 
 fn agent_count(agent: &Agent) -> usize {
@@ -60,7 +126,10 @@ fn agent_count(agent: &Agent) -> usize {
 }
 
 fn item_key(agent_name: &str, item: &Item) -> String {
-    format!("{agent_name}|{}|{}", item.title, item.detail)
+    match &item.id {
+        Some(id) => format!("{agent_name}|{id}"),
+        None => format!("{agent_name}|{}|{}", item.title, item.detail),
+    }
 }
 
 fn save_done(done: &HashSet<String>) {
@@ -71,8 +140,17 @@ fn save_done(done: &HashSet<String>) {
 #[component]
 fn App() -> impl IntoView {
     let (token, set_token) = signal(LocalStorage::get::<String>(TOKEN_KEY).ok());
+    let (repo, set_repo) = signal(LocalStorage::get::<String>(REPO_KEY).ok());
     let (draft, set_draft) = signal(String::new());
-    let agents = LocalResource::new(move || load_agents(token.get()));
+    let (repo_draft, set_repo_draft) = signal(String::new());
+    let (connect_error, set_connect_error) = signal(None::<String>);
+
+    let connection = move || match (repo.get(), token.get()) {
+        (Some(repo), Some(token)) => Some(Connection { repo, token }),
+        _ => None,
+    };
+
+    let agents = LocalResource::new(move || load_agents(connection()));
     let (mode, set_mode) = signal(Mode::Work);
     let (selected, set_selected) = signal(None::<String>);
     let (open, set_open) = signal(None::<String>);
@@ -84,13 +162,18 @@ fn App() -> impl IntoView {
             .collect::<HashSet<String>>(),
     );
 
+    let done_remote = LocalResource::new(move || load_done(connection()));
+    let (notice, set_notice) = signal(None::<String>);
+    let (edits, set_edits) = signal(HashMap::<String, String>::new());
+
     let load_error = move || match agents.get() {
         Some(Err(message)) => Some(message),
         _ => None,
     };
 
     let all_agents = move || {
-        let done = done.get();
+        let mut done = done.get();
+        done.extend(done_remote.get().unwrap_or_default());
         agents
             .get()
             .and_then(|result| result.ok())
@@ -103,12 +186,39 @@ fn App() -> impl IntoView {
             .collect::<Vec<Agent>>()
     };
 
-    let mark_done = move |key: String| {
+    let hide = move |key: String| {
         set_done.update(|done| {
             done.insert(key);
             save_done(done);
         });
         set_open.set(None);
+    };
+
+    let act = move |kind: &'static str, agent: String, key: String, draft_id: Option<String>, text: Option<String>| {
+        hide(key.clone());
+        let current = match (repo.get_untracked(), token.get_untracked()) {
+            (Some(repo), Some(token)) => Some(Connection { repo, token }),
+            _ => None,
+        };
+        let Some(current) = current else {
+            set_notice.set(Some(String::from("Ticked off on this device only, as you're on sample data.")));
+            return;
+        };
+        let action = Action {
+            kind: String::from(kind),
+            agent,
+            item: key,
+            draft_id,
+            text,
+            at: String::from(js_sys::Date::new_0().to_iso_string()),
+        };
+        leptos::task::spawn_local(async move {
+            match send_action(current, action).await {
+                Ok(()) if kind == "send" => set_notice.set(Some(String::from("Approved. It'll be sent on the agent's next run."))),
+                Ok(()) => set_notice.set(None),
+                Err(message) => set_notice.set(Some(message)),
+            }
+        });
     };
 
     let clear_done = move |_| {
@@ -136,19 +246,31 @@ fn App() -> impl IntoView {
         set_open.set(None);
     };
 
-    let save_token = move |_| {
-        let value = draft.get().trim().to_string();
-        if value.is_empty() {
+    let save_connection = move |_| {
+        let new_repo = repo_draft.get().trim().to_string();
+        let new_token = draft.get().trim().to_string();
+        if !valid_repo(&new_repo) {
+            set_connect_error.set(Some(String::from("The repo should look like your-username/nightshift-data.")));
             return;
         }
-        let _ = LocalStorage::set(TOKEN_KEY, &value);
-        set_token.set(Some(value));
+        if new_token.is_empty() {
+            set_connect_error.set(Some(String::from("Paste your key too.")));
+            return;
+        }
+        let _ = LocalStorage::set(REPO_KEY, &new_repo);
+        let _ = LocalStorage::set(TOKEN_KEY, &new_token);
+        set_repo.set(Some(new_repo));
+        set_token.set(Some(new_token));
         set_draft.set(String::new());
+        set_repo_draft.set(String::new());
+        set_connect_error.set(None);
     };
 
-    let forget_token = move |_| {
+    let disconnect = move |_| {
         LocalStorage::delete(TOKEN_KEY);
+        LocalStorage::delete(REPO_KEY);
         set_token.set(None);
+        set_repo.set(None);
     };
 
     view! {
@@ -196,32 +318,42 @@ fn App() -> impl IntoView {
                             .collect_view()
                     }}
                 </div>
-                {move || if token.get().is_some() {
-                    view! {
+                {move || match repo.get().filter(|_| token.get().is_some()) {
+                    Some(name) => view! {
                         <p class="status">
-                            "Private data connected "
-                            <button on:click=forget_token>"Forget key"</button>
+                            "Connected to " {name} " "
+                            <button on:click=disconnect>"Disconnect"</button>
                         </p>
                     }
-                    .into_any()
-                } else {
-                    view! {
+                    .into_any(),
+                    None => view! {
                         <div class="connect">
-                            <p>"Showing sample data."</p>
+                            <p>"Showing sample data. Connect your own data repo:"</p>
+                            <input
+                                type="text"
+                                placeholder="your-username/nightshift-data"
+                                autocomplete="off"
+                                autocapitalize="off"
+                                spellcheck="false"
+                                prop:value=move || repo_draft.get()
+                                on:input=move |ev| set_repo_draft.set(event_target_value(&ev))
+                            />
                             <input
                                 type="password"
-                                placeholder="Paste your read-only key"
+                                placeholder="Paste your Nightshift key"
                                 prop:value=move || draft.get()
                                 on:input=move |ev| set_draft.set(event_target_value(&ev))
                             />
-                            <button on:click=save_token>"Connect"</button>
+                            {move || connect_error.get().map(|message| view! { <p class="connect-error">{message}</p> })}
+                            <button on:click=save_connection>"Connect"</button>
                         </div>
                     }
-                    .into_any()
+                    .into_any(),
                 }}
             </header>
             <main>
                 {move || load_error().map(|message| view! { <p class="load-error">{message}</p> })}
+                {move || notice.get().map(|message| view! { <p class="notice">{message}</p> })}
                 <h2 class="queue-title">"Waiting for your OK"</h2>
                 {move || {
                     let waiting: Vec<(String, String, Item)> = all_agents()
@@ -252,6 +384,9 @@ fn App() -> impl IntoView {
                                 .map(|(id, agent_name, item)| {
                                     let click_id = id.clone();
                                     let done_id = id.clone();
+                                    let item_agent = agent_name.clone();
+                                    let draft = item.draft.clone();
+                                    let draft_id = item.draft_id.clone();
                                     let is_open = move || open.get() == Some(id.clone());
                                     let is_open_too = is_open.clone();
                                     let body = item.body.clone();
@@ -278,13 +413,65 @@ fn App() -> impl IntoView {
                                                 let body = body.clone();
                                                 let link = link.clone();
                                                 let done_id = done_id.clone();
+                                                let send_key = done_id.clone();
+                                                let done_agent = item_agent.clone();
+                                                let send_agent = item_agent.clone();
+                                                let draft = draft.clone();
+                                                let draft_id = draft_id.clone();
                                                 view! {
                                                     <div class="more">
                                                         {body.map(|text| view! { <p>{text}</p> })}
+                                                        {draft.map(|original| {
+                                                            let edit_key = send_key.clone();
+                                                            let read_key = send_key.clone();
+                                                            let check_key = send_key.clone();
+                                                            let start = original.clone();
+                                                            let current = move || {
+                                                                edits.get().get(&read_key).cloned().unwrap_or_else(|| start.clone())
+                                                            };
+                                                            let current_for_check = current.clone();
+                                                            let current_for_send = current.clone();
+                                                            let has_gaps = move || current_for_check().contains("[CHECK");
+                                                            let has_gaps_note = has_gaps.clone();
+                                                            let draft_id = draft_id.clone();
+                                                            let send_agent = send_agent.clone();
+                                                            let send_key = send_key.clone();
+                                                            view! {
+                                                                <label class="draft">
+                                                                    <span class="draft-label">"Draft reply. Edit it here if you like."</span>
+                                                                    <textarea
+                                                                        rows="7"
+                                                                        prop:value=current
+                                                                        on:input=move |ev| {
+                                                                            let value = event_target_value(&ev);
+                                                                            set_edits.update(|edits| {
+                                                                                edits.insert(edit_key.clone(), value);
+                                                                            });
+                                                                        }
+                                                                    ></textarea>
+                                                                </label>
+                                                                {move || has_gaps_note().then(|| view! {
+                                                                    <p class="gap-note">"Fill in the [CHECK] bits before it can be sent."</p>
+                                                                })}
+                                                                {draft_id.map(|draft_id| view! {
+                                                                    <button
+                                                                        class="send"
+                                                                        disabled=has_gaps
+                                                                        on:click=move |_| {
+                                                                            let text = current_for_send();
+                                                                            set_edits.update(|edits| {
+                                                                                edits.remove(&check_key);
+                                                                            });
+                                                                            act("send", send_agent.clone(), send_key.clone(), Some(draft_id.clone()), Some(text));
+                                                                        }
+                                                                    >"Approve and send"</button>
+                                                                })}
+                                                            }
+                                                        })}
                                                         {link.map(|url| view! {
                                                             <a href=url target="_blank" rel="noopener noreferrer">"Open it"</a>
                                                         })}
-                                                        <button class="done" on:click=move |_| mark_done(done_id.clone())>"Done"</button>
+                                                        <button class="done" on:click=move |_| act("done", done_agent.clone(), done_id.clone(), None, None)>"Done"</button>
                                                     </div>
                                                 }
                                             })}

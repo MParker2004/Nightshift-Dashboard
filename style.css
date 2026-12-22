@@ -360,3 +360,84 @@ nav button.active {
         flex-wrap: wrap;
     }
 }
+
+.notice {
+    background: var(--card);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin: 0 0 20px;
+}
+
+.draft {
+    background: var(--card);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin: 0 0 14px;
+}
+
+.draft-label {
+    display: block;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--count);
+    margin-bottom: 6px;
+}
+
+.draft p {
+    white-space: pre-line;
+    margin: 0;
+}
+
+.more .send {
+    font: inherit;
+    font-weight: 700;
+    padding: 10px 18px;
+    margin-right: 8px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--deep);
+    color: #ffffff;
+    cursor: pointer;
+}
+
+.draft textarea {
+    font: inherit;
+    font-size: 16px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 12px;
+    border: 1px solid var(--count);
+    border-radius: 8px;
+    background: #ffffff;
+    color: var(--ink);
+    resize: vertical;
+}
+
+.gap-note {
+    color: #9c1d3a;
+    font-weight: 700;
+    margin: 0 0 12px;
+}
+
+.more .send:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.connect p {
+    margin: 20px 0 6px;
+    color: var(--soft);
+}
+
+.connect input {
+    display: block;
+}
+
+.connect button {
+    margin: 6px 0 0;
+}
+
+.connect-error {
+    color: #ffb9c8;
+    font-weight: 700;
+}
