@@ -43,12 +43,38 @@ async fn load_agents(token: Option<String>) -> Vec<Agent> {
     response.json().await.unwrap_or_default()
 }
 
+fn agent_count(agent: &Agent) -> usize {
+    agent.items.len()
+}
+
 #[component]
 fn App() -> impl IntoView {
     let (token, set_token) = signal(LocalStorage::get::<String>(TOKEN_KEY).ok());
     let (draft, set_draft) = signal(String::new());
     let agents = LocalResource::new(move || load_agents(token.get()));
     let (mode, set_mode) = signal(Mode::Work);
+    let (selected, set_selected) = signal(None::<String>);
+
+    let all_agents = move || agents.get().unwrap_or_default();
+
+    let total = move |for_mode: Mode| {
+        all_agents()
+            .iter()
+            .filter(|agent| agent.mode == for_mode)
+            .map(agent_count)
+            .sum::<usize>()
+    };
+
+    let headline = move || match total(mode.get()) {
+        0 => String::from("You're all caught up"),
+        1 => String::from("1 thing needs you"),
+        n => format!("{n} things need you"),
+    };
+
+    let pick_mode = move |new_mode: Mode| {
+        set_mode.set(new_mode);
+        set_selected.set(None);
+    };
 
     let save_token = move |_| {
         let value = draft.get().trim().to_string();
@@ -68,18 +94,48 @@ fn App() -> impl IntoView {
     view! {
         <div class="app" class:home=move || mode.get() == Mode::Home>
             <header>
-                <h1>"Nightshift"</h1>
-                <h2>"Showing: " {move || if mode.get() == Mode::Work { "Work" } else { "Home" }} " mode"</h2>
                 <nav>
                     <button
                         class:active=move || mode.get() == Mode::Work
-                        on:click=move |_| set_mode.set(Mode::Work)
-                    >"Work"</button>
+                        on:click=move |_| pick_mode(Mode::Work)
+                    >"Work " <span>{move || total(Mode::Work)}</span></button>
                     <button
                         class:active=move || mode.get() == Mode::Home
-                        on:click=move |_| set_mode.set(Mode::Home)
-                    >"Home"</button>
+                        on:click=move |_| pick_mode(Mode::Home)
+                    >"Home " <span>{move || total(Mode::Home)}</span></button>
                 </nav>
+                <p class="brand">"Nightshift"</p>
+                <h1>{headline}</h1>
+                <div class="tiles">
+                    {move || {
+                        all_agents()
+                            .into_iter()
+                            .filter(|agent| agent.mode == mode.get())
+                            .map(|agent| {
+                                let count = agent_count(&agent);
+                                let name = agent.name.clone();
+                                let check_name = agent.name.clone();
+                                let is_selected = move || selected.get() == Some(check_name.clone());
+                                view! {
+                                    <button
+                                        class="tile"
+                                        class:active=is_selected
+                                        on:click=move |_| {
+                                            if selected.get() == Some(name.clone()) {
+                                                set_selected.set(None);
+                                            } else {
+                                                set_selected.set(Some(name.clone()));
+                                            }
+                                        }
+                                    >
+                                        <span class="tile-count">{count}</span>
+                                        <span class="tile-name">{agent.name}</span>
+                                    </button>
+                                }
+                            })
+                            .collect_view()
+                    }}
+                </div>
                 {move || if token.get().is_some() {
                     view! {
                         <p class="status">
@@ -110,8 +166,12 @@ fn App() -> impl IntoView {
                     Some(list) => list
                         .into_iter()
                         .filter(|agent| agent.mode == mode.get())
+                        .filter(|agent| match selected.get() {
+                            Some(name) => agent.name == name,
+                            None => true,
+                        })
                         .map(|agent| {
-                            let count = agent.items.len();
+                            let count = agent_count(&agent);
                             let word = if count == 1 { "thing" } else { "things" };
                             view! {
                                 <div class="card">
