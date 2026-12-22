@@ -8,10 +8,17 @@ enum Mode {
 }
 
 #[derive(Clone, Deserialize)]
+struct Item {
+    title: String,
+    detail: String,
+}
+
+#[derive(Clone, Deserialize)]
 struct Agent {
     name: String,
-    waiting: u32,
     mode: Mode,
+    #[serde(default)]
+    items: Vec<Item>,
 }
 
 async fn load_agents() -> Vec<Agent> {
@@ -49,12 +56,32 @@ fn App() -> impl IntoView {
                         .into_iter()
                         .filter(|agent| agent.mode == mode.get())
                         .map(|agent| {
-                            let word = if agent.waiting == 1 { "thing" } else { "things" };
+                            let count = agent.items.len();
+                            let word = if count == 1 { "thing" } else { "things" };
                             view! {
                                 <div class="card">
-                                    <span class="count">{agent.waiting}</span>
+                                    <span class="count">{count}</span>
                                     <h3>{agent.name}</h3>
                                     <p>{word} " waiting"</p>
+                                    {if count == 0 {
+                                view! { <p class="clear">"All clear"</p> }.into_any()
+                            } else {
+                                view! {
+                                    <ul class="items">
+                                        {agent
+                                            .items
+                                            .into_iter()
+                                            .map(|item| view! {
+                                                <li>
+                                                    <strong>{item.title}</strong>
+                                                    <span>{item.detail}</span>
+                                                </li>
+                                            })
+                                            .collect_view()}
+                                    </ul>
+                                }
+                                .into_any()
+                            }}
                                 </div>
                             }
                         })

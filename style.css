@@ -88,3 +88,30 @@ nav button.active {
     margin: 0;
     color: #574e74;
 }
+
+.items {
+    list-style: none;
+    margin: 16px 0 0;
+    padding: 0;
+}
+
+.items li {
+    border-top: 1px solid rgba(0, 0, 0, 0.08);
+    padding: 10px 0;
+}
+
+.items strong {
+    display: block;
+    font-size: 15px;
+}
+
+.items span {
+    font-size: 14px;
+    color: var(--count);
+}
+
+.clear {
+    margin: 16px 0 0;
+    font-weight: 700;
+    color: var(--count);
+}

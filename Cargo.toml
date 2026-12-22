@@ -1,0 +1,9 @@
+[package]
+name = "nightshift_dashboard"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gloo-net = { version = "0.8.0", default-features = false, features = ["http", "json"] }
+leptos = { version = "0.8.23", features = ["csr"] }
+serde = { version = "1.0.230", features = ["derive"] }

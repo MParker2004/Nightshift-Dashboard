@@ -1,12 +1,34 @@
 [
-    { "name": "Email", "waiting": 3, "mode": "Work" },
-    { "name": "Paperwork", "waiting": 1, "mode": "Work" },
-    { "name": "Job Hunter", "waiting": 2, "mode": "Work" },
-    { "name": "Social Scout", "waiting": 2, "mode": "Work" },
-
-    { "name": "Home Email", "waiting": 2, "mode": "Home" },
-    { "name": "Recreational Schedule", "waiting": 2, "mode": "Home" },
-    { "name": "Bills", "waiting": 1, "mode": "Home" }
-    
-
+  {
+    "name": "Email",
+    "mode": "Work",
+    "items": [
+      { "title": "Cover a get-in on 11 January?", "detail": "Priya, Foundry Theatre" },
+      { "title": "Lighting plan for the spring tour", "detail": "Tom, Northlight Dance" },
+      { "title": "Quote for an awards night", "detail": "Leah, Harbour Events" }
+    ]
+  },
+  {
+    "name": "Paperwork",
+    "mode": "Work",
+    "items": [
+      { "title": "Which job is this receipt for?", "detail": "Scan_0418.pdf, £42.75" }
+    ]
+  },
+  {
+    "name": "Job hunter",
+    "mode": "Work",
+    "items": [
+      { "title": "Gaffer, short film", "detail": "Birmingham, 3 days in February" },
+      { "title": "Relighter, small-scale tour", "detail": "6 weeks from March" }
+    ]
+  },
+  { "name": "Social scout", "mode": "Work" },
+  {
+    "name": "Home email",
+    "mode": "Home",
+    "items": [
+      { "title": "Dinner on Saturday?", "detail": "Sam" }
+    ]
+  }
 ]
