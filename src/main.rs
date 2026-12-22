@@ -1,9 +1,11 @@
 use leptos::prelude::*;
 use gloo_storage::{LocalStorage, Storage};
 use serde::Deserialize;
+use std::collections::HashSet;
 
-const DATA_REPO: &str = "MParker2004/nightshift-data";
+const DATA_REPO: &str = "YOUR-USERNAME/nightshift-data";
 const TOKEN_KEY: &str = "nightshift-token";
+const DONE_KEY: &str = "nightshift-done";
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]
 enum Mode {
@@ -50,6 +52,15 @@ fn agent_count(agent: &Agent) -> usize {
     agent.items.len()
 }
 
+fn item_key(agent_name: &str, item: &Item) -> String {
+    format!("{agent_name}|{}|{}", item.title, item.detail)
+}
+
+fn save_done(done: &HashSet<String>) {
+    let list: Vec<&String> = done.iter().collect();
+    let _ = LocalStorage::set(DONE_KEY, list);
+}
+
 #[component]
 fn App() -> impl IntoView {
     let (token, set_token) = signal(LocalStorage::get::<String>(TOKEN_KEY).ok());
@@ -59,7 +70,38 @@ fn App() -> impl IntoView {
     let (selected, set_selected) = signal(None::<String>);
     let (open, set_open) = signal(None::<String>);
 
-    let all_agents = move || agents.get().unwrap_or_default();
+    let (done, set_done) = signal(
+        LocalStorage::get::<Vec<String>>(DONE_KEY)
+            .unwrap_or_default()
+            .into_iter()
+            .collect::<HashSet<String>>(),
+    );
+
+    let all_agents = move || {
+        let done = done.get();
+        agents
+            .get()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|mut agent| {
+                agent.items.retain(|item| !done.contains(&item_key(&agent.name, item)));
+                agent
+            })
+            .collect::<Vec<Agent>>()
+    };
+
+    let mark_done = move |key: String| {
+        set_done.update(|done| {
+            done.insert(key);
+            save_done(done);
+        });
+        set_open.set(None);
+    };
+
+    let clear_done = move |_| {
+        set_done.set(HashSet::new());
+        LocalStorage::delete(DONE_KEY);
+    };
 
     let total = move |for_mode: Mode| {
         all_agents()
@@ -181,7 +223,7 @@ fn App() -> impl IntoView {
                                 .items
                                 .into_iter()
                                 .enumerate()
-                                .map(move |(i, item)| (format!("{name}-{i}"), name.clone(), item))
+                                .map(move |(_, item)| (item_key(&name, &item), name.clone(), item))
                         })
                         .collect();
 
@@ -195,6 +237,7 @@ fn App() -> impl IntoView {
                                 .into_iter()
                                 .map(|(id, agent_name, item)| {
                                     let click_id = id.clone();
+                                    let done_id = id.clone();
                                     let is_open = move || open.get() == Some(id.clone());
                                     let is_open_too = is_open.clone();
                                     let body = item.body.clone();
@@ -220,12 +263,14 @@ fn App() -> impl IntoView {
                                             {move || is_open_too().then(|| {
                                                 let body = body.clone();
                                                 let link = link.clone();
+                                                let done_id = done_id.clone();
                                                 view! {
                                                     <div class="more">
                                                         {body.map(|text| view! { <p>{text}</p> })}
                                                         {link.map(|url| view! {
                                                             <a href=url target="_blank" rel="noopener noreferrer">"Open it"</a>
                                                         })}
+                                                        <button class="done" on:click=move |_| mark_done(done_id.clone())>"Done"</button>
                                                     </div>
                                                 }
                                             })}
@@ -237,6 +282,12 @@ fn App() -> impl IntoView {
                     }
                     .into_any()
                 }}
+                {move || (!done.get().is_empty()).then(|| view! {
+                    <p class="done-note">
+                        {move || done.get().len()} " marked done on this device. "
+                        <button on:click=clear_done>"Show them again"</button>
+                    </p>
+                })}
             </main>
         </div>
     }

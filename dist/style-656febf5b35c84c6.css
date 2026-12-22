@@ -262,3 +262,31 @@ main {
     border-radius: 12px;
     font-size: 18px;
 }
+
+.more .done {
+    font: inherit;
+    font-weight: 700;
+    padding: 10px 18px;
+    margin-left: 8px;
+    border-radius: 8px;
+    border: 2px solid var(--count);
+    background: none;
+    color: var(--count);
+    cursor: pointer;
+}
+
+.done-note {
+    margin-top: 24px;
+    color: var(--count);
+    font-size: 15px;
+}
+
+.done-note button {
+    font: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--ink);
+    text-decoration: underline;
+    cursor: pointer;
+}
