@@ -3,7 +3,7 @@ use gloo_storage::{LocalStorage, Storage};
 use serde::Deserialize;
 use std::collections::HashSet;
 
-const DATA_REPO: &str = "YOUR-USERNAME/nightshift-data";
+const DATA_REPO: &str = "MParker2004/nightshift-data";
 const TOKEN_KEY: &str = "nightshift-token";
 const DONE_KEY: &str = "nightshift-done";
 
