@@ -15,6 +15,9 @@ enum Mode {
 struct Item {
     title: String,
     detail: String,
+    tag: Option<String>,
+    body: Option<String>,
+    link: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -54,6 +57,7 @@ fn App() -> impl IntoView {
     let agents = LocalResource::new(move || load_agents(token.get()));
     let (mode, set_mode) = signal(Mode::Work);
     let (selected, set_selected) = signal(None::<String>);
+    let (open, set_open) = signal(None::<String>);
 
     let all_agents = move || agents.get().unwrap_or_default();
 
@@ -74,6 +78,7 @@ fn App() -> impl IntoView {
     let pick_mode = move |new_mode: Mode| {
         set_mode.set(new_mode);
         set_selected.set(None);
+        set_open.set(None);
     };
 
     let save_token = move |_| {
@@ -160,48 +165,77 @@ fn App() -> impl IntoView {
                     .into_any()
                 }}
             </header>
-            <main class="grid">
-                {move || match agents.get() {
-                    None => view! { <p>"Loading agents..."</p> }.into_any(),
-                    Some(list) => list
+            <main>
+                <h2 class="queue-title">"Waiting for your OK"</h2>
+                {move || {
+                    let waiting: Vec<(String, String, Item)> = all_agents()
                         .into_iter()
                         .filter(|agent| agent.mode == mode.get())
                         .filter(|agent| match selected.get() {
                             Some(name) => agent.name == name,
                             None => true,
                         })
-                        .map(|agent| {
-                            let count = agent_count(&agent);
-                            let word = if count == 1 { "thing" } else { "things" };
-                            view! {
-                                <div class="card">
-                                    <span class="count">{count}</span>
-                                    <h3>{agent.name}</h3>
-                                    <p>{word} " waiting"</p>
-                                    {if count == 0 {
-                                        view! { <p class="clear">"All clear"</p> }.into_any()
-                                    } else {
-                                        view! {
-                                            <ul class="items">
-                                                {agent
-                                                    .items
-                                                    .into_iter()
-                                                    .map(|item| view! {
-                                                        <li>
-                                                            <strong>{item.title}</strong>
-                                                            <span>{item.detail}</span>
-                                                        </li>
-                                                    })
-                                                    .collect_view()}
-                                            </ul>
-                                        }
-                                        .into_any()
-                                    }}
-                                </div>
-                            }
+                        .flat_map(|agent| {
+                            let name = agent.name.clone();
+                            agent
+                                .items
+                                .into_iter()
+                                .enumerate()
+                                .map(move |(i, item)| (format!("{name}-{i}"), name.clone(), item))
                         })
-                        .collect_view()
-                        .into_any(),
+                        .collect();
+
+                    if waiting.is_empty() {
+                        return view! { <p class="all-clear">"All clear. Nothing here needs you."</p> }.into_any();
+                    }
+
+                    view! {
+                        <ul class="queue">
+                            {waiting
+                                .into_iter()
+                                .map(|(id, agent_name, item)| {
+                                    let click_id = id.clone();
+                                    let is_open = move || open.get() == Some(id.clone());
+                                    let is_open_too = is_open.clone();
+                                    let body = item.body.clone();
+                                    let link = item.link.clone().filter(|url| url.starts_with("https://"));
+                                    view! {
+                                        <li class="queue-item" class:open=is_open>
+                                            <button
+                                                class="queue-head"
+                                                on:click=move |_| {
+                                                    if open.get() == Some(click_id.clone()) {
+                                                        set_open.set(None);
+                                                    } else {
+                                                        set_open.set(Some(click_id.clone()));
+                                                    }
+                                                }
+                                            >
+                                                <span class="queue-text">
+                                                    <strong>{item.title}</strong>
+                                                    <span>{agent_name} ", " {item.detail}</span>
+                                                </span>
+                                                {item.tag.map(|tag| view! { <span class="tag">{tag}</span> })}
+                                            </button>
+                                            {move || is_open_too().then(|| {
+                                                let body = body.clone();
+                                                let link = link.clone();
+                                                view! {
+                                                    <div class="more">
+                                                        {body.map(|text| view! { <p>{text}</p> })}
+                                                        {link.map(|url| view! {
+                                                            <a href=url target="_blank" rel="noopener noreferrer">"Open it"</a>
+                                                        })}
+                                                    </div>
+                                                }
+                                            })}
+                                        </li>
+                                    }
+                                })
+                                .collect_view()}
+                        </ul>
+                    }
+                    .into_any()
                 }}
             </main>
         </div>
