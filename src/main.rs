@@ -3,7 +3,7 @@ use gloo_storage::{LocalStorage, Storage};
 use serde::Deserialize;
 use std::collections::HashSet;
 
-const DATA_REPO: &str = "MParker2004/nightshift-data";
+const DATA_REPO: &str = "YOUR-USERNAME/nightshift-data";
 const TOKEN_KEY: &str = "nightshift-token";
 const DONE_KEY: &str = "nightshift-done";
 
@@ -30,7 +30,7 @@ struct Agent {
     items: Vec<Item>,
 }
 
-async fn load_agents(token: Option<String>) -> Vec<Agent> {
+async fn load_agents(token: Option<String>) -> Result<Vec<Agent>, String> {
     let request = match token {
         Some(token) => gloo_net::http::Request::get(&format!(
             "https://api.github.com/repos/{DATA_REPO}/contents/agents.json"
@@ -39,13 +39,20 @@ async fn load_agents(token: Option<String>) -> Vec<Agent> {
         .header("Accept", "application/vnd.github.raw+json"),
         None => gloo_net::http::Request::get("agents.json"),
     };
-    let Ok(response) = request.send().await else {
-        return Vec::new();
-    };
-    if !response.ok() {
-        return Vec::new();
+    let response = request
+        .send()
+        .await
+        .map_err(|_| String::from("Couldn't reach GitHub. Check your connection."))?;
+    match response.status() {
+        200 => {}
+        401 => return Err(String::from("Your key was refused. It may have expired, so make a new one.")),
+        404 => return Err(format!("Couldn't find agents.json in {DATA_REPO}. Check the repo name, and that your key can read it.")),
+        code => return Err(format!("GitHub said no (error {code}).")),
     }
-    response.json().await.unwrap_or_default()
+    response
+        .json::<Vec<Agent>>()
+        .await
+        .map_err(|error| format!("agents.json has a mistake in it, so it couldn't be read: {error}"))
 }
 
 fn agent_count(agent: &Agent) -> usize {
@@ -77,10 +84,16 @@ fn App() -> impl IntoView {
             .collect::<HashSet<String>>(),
     );
 
+    let load_error = move || match agents.get() {
+        Some(Err(message)) => Some(message),
+        _ => None,
+    };
+
     let all_agents = move || {
         let done = done.get();
         agents
             .get()
+            .and_then(|result| result.ok())
             .unwrap_or_default()
             .into_iter()
             .map(|mut agent| {
@@ -208,6 +221,7 @@ fn App() -> impl IntoView {
                 }}
             </header>
             <main>
+                {move || load_error().map(|message| view! { <p class="load-error">{message}</p> })}
                 <h2 class="queue-title">"Waiting for your OK"</h2>
                 {move || {
                     let waiting: Vec<(String, String, Item)> = all_agents()
