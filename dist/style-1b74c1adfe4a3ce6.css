@@ -441,3 +441,18 @@ nav button.active {
     color: #ffb9c8;
     font-weight: 700;
 }
+
+.tile-ran {
+    font-size: 13px;
+    opacity: 0.8;
+}
+
+.tile-ran.stale {
+    opacity: 1;
+    font-weight: 700;
+    color: #ffb9c8;
+}
+
+.tile.active .tile-ran.stale {
+    color: #9c1d3a;
+}
