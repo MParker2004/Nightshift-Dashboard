@@ -37,11 +37,33 @@ struct Action {
 }
 
 #[derive(Clone, Deserialize)]
+#[serde(untagged)]
+enum Line {
+    Text(String),
+    Linked { text: String, link: String },
+}
+
+#[derive(Clone, Deserialize)]
+struct Section {
+    heading: String,
+    #[serde(default)]
+    lines: Vec<Line>,
+}
+
+#[derive(Clone, Deserialize)]
+struct Brief {
+    title: String,
+    #[serde(default)]
+    sections: Vec<Section>,
+}
+
+#[derive(Clone, Deserialize)]
 struct Agent {
     name: String,
     mode: Mode,
     updated: Option<String>,
     expect_every_hours: Option<f64>,
+    brief: Option<Brief>,
     #[serde(default)]
     items: Vec<Item>,
 }
@@ -652,6 +674,36 @@ fn App() -> impl IntoView {
                 })}
                 <div class="queue-page" class:hidden=move || on_requests.get()>
                 {move || load_error().map(|message| view! { <p class="load-error">{message}</p> })}
+                {move || {
+                    all_agents()
+                        .into_iter()
+                        .filter(|agent| agent.mode == mode.get())
+                        .filter_map(|agent| {
+                            let (ran, _) = last_ran(&agent);
+                            agent.brief.map(|brief| (agent.name, ran, brief))
+                        })
+                        .map(|(name, ran, brief)| view! {
+                            <section class="brief">
+                                <p class="brief-meta">{name} ", " {ran.to_lowercase()}</p>
+                                <h2 class="brief-title">{brief.title}</h2>
+                                {brief.sections.into_iter().map(|section| view! {
+                                    <div class="brief-section">
+                                        <h3>{section.heading}</h3>
+                                        <ul>
+                                            {section.lines.into_iter().map(|line| match line {
+                                                Line::Text(text) => view! { <li>{text}</li> }.into_any(),
+                                                Line::Linked { text, link } if link.starts_with("https://") => view! {
+                                                    <li><a href=link target="_blank" rel="noopener noreferrer">{text}</a></li>
+                                                }.into_any(),
+                                                Line::Linked { text, .. } => view! { <li>{text}</li> }.into_any(),
+                                            }).collect_view()}
+                                        </ul>
+                                    </div>
+                                }).collect_view()}
+                            </section>
+                        })
+                        .collect_view()
+                }}
                 {move || notice.get().map(|message| view! { <p class="notice">{message}</p> })}
                 <h2 class="queue-title">"Waiting for your OK"</h2>
                 {move || {

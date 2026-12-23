@@ -549,7 +549,57 @@ main {
 }
 
 
-/* ---------- 13. Phones (screens under 600px wide) ----------
+/* ---------- 13. Briefing panel (Daily agent's morning brief and tomorrow prep) ---------- */
+
+.brief {
+    background: var(--card);
+    border-left: 6px solid var(--count);
+    border-radius: 14px;
+    padding: 20px 22px;
+    margin: 0 0 28px;
+}
+
+.brief-meta {              /* "Daily, ran 2 h ago" */
+    margin: 0 0 4px;
+    font-size: 14px;
+    color: var(--count);
+}
+
+.brief-title {
+    margin: 0 0 14px;
+    color: var(--ink);
+    font-weight: 700;
+}
+
+.brief-section + .brief-section {
+    margin-top: 16px;
+}
+
+.brief-section h3 {        /* "Diary", "Weather", "News" */
+    margin: 0 0 6px;
+    font-size: 15px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--count);
+}
+
+.brief-section ul {
+    margin: 0;
+    padding-left: 20px;
+}
+
+.brief-section li {
+    margin: 4px 0;
+    line-height: 1.45;
+}
+
+.brief-section a {
+    color: var(--ink);
+    font-weight: 600;
+}
+
+
+/* ---------- 14. Phones (screens under 600px wide) ----------
    Keep this at the end, so it wins over the rules above. */
 
 @media (max-width: 600px) {
