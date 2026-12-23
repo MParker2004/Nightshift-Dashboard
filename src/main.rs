@@ -54,7 +54,24 @@ struct Request {
     html_url: String,
 }
 
-const REQUEST_KINDS: [&str; 3] = ["Calendar", "Application", "Other"];
+const REQUEST_KINDS: [&str; 3] = ["Calendar", "Email", "Other"];
+const MAX_IMAGES: usize = 5;
+const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+
+#[derive(Clone)]
+struct Attachment {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+fn safe_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '-' })
+        .collect();
+    let trimmed = cleaned.trim_start_matches('.').chars().take(60).collect::<String>();
+    if trimmed.is_empty() { String::from("image") } else { trimmed }
+}
 
 #[derive(Clone, PartialEq)]
 struct Connection {
@@ -158,12 +175,48 @@ async fn load_requests(connection: Option<Connection>) -> Result<Vec<Request>, S
     Ok(all.into_iter().filter(|request| request.title.starts_with("Request: ")).collect())
 }
 
-async fn send_request(connection: Connection, kind: String, text: String) -> Result<(), String> {
+async fn upload_image(connection: &Connection, path: &str, bytes: &[u8]) -> Result<(), String> {
+    let Connection { repo, token } = connection;
+    let content = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let body = serde_json::json!({
+        "message": "Nightshift: image for a request",
+        "content": content,
+    });
+    let response = gloo_net::http::Request::put(&format!("https://api.github.com/repos/{repo}/contents/{path}"))
+        .header("Authorization", &format!("Bearer {token}"))
+        .header("Accept", "application/vnd.github+json")
+        .json(&body)
+        .map_err(|_| String::from("Couldn't build the upload."))?
+        .send()
+        .await
+        .map_err(|_| String::from("Couldn't upload an image. Check your connection."))?;
+    match response.status() {
+        200 | 201 => Ok(()),
+        413 | 422 => Err(String::from("An image was too big to upload.")),
+        code => Err(format!("An image couldn't be uploaded (error {code}).")),
+    }
+}
+
+async fn send_request(connection: Connection, kind: String, text: String, images: Vec<Attachment>) -> Result<(), String> {
+    let stamp = js_sys::Date::now() as u64;
+    let mut paths = Vec::new();
+    for (number, image) in images.iter().enumerate() {
+        let path = format!("uploads/{stamp}-{number}-{}", safe_name(&image.name));
+        upload_image(&connection, &path, &image.bytes).await?;
+        paths.push(path);
+    }
     let Connection { repo, token } = connection;
     let first_line: String = text.lines().next().unwrap_or("").chars().take(60).collect();
+    let mut full_text = text;
+    if !paths.is_empty() {
+        full_text.push_str("\n\nAttached images (in this repo):");
+        for path in &paths {
+            full_text.push_str(&format!("\n- {path}"));
+        }
+    }
     let body = serde_json::json!({
         "title": format!("Request: {kind}: {first_line}"),
-        "body": text,
+        "body": full_text,
     });
     let response = gloo_net::http::Request::post(&format!("https://api.github.com/repos/{repo}/issues"))
         .header("Authorization", &format!("Bearer {token}"))
@@ -254,6 +307,40 @@ fn App() -> impl IntoView {
     let (request_note, set_request_note) = signal(None::<String>);
     let (sending, set_sending) = signal(false);
     let (refresh, set_refresh) = signal(0u32);
+    let (images, set_images) = signal(Vec::<Attachment>::new());
+
+    let pick_images = move |ev: leptos::ev::Event| {
+        use leptos::wasm_bindgen::JsCast;
+        let Some(input) = ev.target().and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok()) else {
+            return;
+        };
+        let Some(files) = input.files() else { return };
+        for index in 0..files.length() {
+            let Some(file) = files.get(index) else { continue };
+            if images.get_untracked().len() + (index as usize) >= MAX_IMAGES {
+                set_request_note.set(Some(format!("Up to {MAX_IMAGES} images per request.")));
+                break;
+            }
+            if file.size() as usize > MAX_IMAGE_BYTES {
+                set_request_note.set(Some(format!("{} is over 10 MB, so it was left out.", file.name())));
+                continue;
+            }
+            let name = file.name();
+            leptos::task::spawn_local(async move {
+                let Ok(buffer) = wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await else {
+                    set_request_note.set(Some(String::from("Couldn't read that image.")));
+                    return;
+                };
+                let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
+                set_images.update(|list| {
+                    if list.len() < MAX_IMAGES {
+                        list.push(Attachment { name, bytes });
+                    }
+                });
+            });
+        }
+        input.set_value("");
+    };
     let requests = LocalResource::new(move || {
         refresh.track();
         load_requests(connection())
@@ -273,11 +360,13 @@ fn App() -> impl IntoView {
             }
         };
         let kind = request_kind.get_untracked();
+        let attached = images.get_untracked();
         set_sending.set(true);
         leptos::task::spawn_local(async move {
-            match send_request(current, kind, text).await {
+            match send_request(current, kind, text, attached).await {
                 Ok(()) => {
                     set_request_text.set(String::new());
+                    set_images.set(Vec::new());
                     set_request_note.set(Some(String::from("Sent. The agent will pick it up in a minute or two.")));
                     set_refresh.update(|n| *n += 1);
                 }
@@ -503,6 +592,25 @@ fn App() -> impl IntoView {
                             prop:value=move || request_text.get()
                             on:input=move |ev| set_request_text.set(event_target_value(&ev))
                         ></textarea>
+                        <div class="attach-row">
+                            <label class="attach">
+                                "Add images"
+                                <input type="file" accept="image/*" multiple on:change=pick_images />
+                            </label>
+                            {move || images.get().into_iter().enumerate().map(|(index, image)| view! {
+                                <span class="chip">
+                                    {image.name}
+                                    <button
+                                        aria-label="Remove image"
+                                        on:click=move |_| set_images.update(|list| {
+                                            if index < list.len() {
+                                                list.remove(index);
+                                            }
+                                        })
+                                    >"×"</button>
+                                </span>
+                            }).collect_view()}
+                        </div>
                         <button class="send" disabled=move || sending.get() on:click=submit_request>
                             {move || if sending.get() { "Sending..." } else { "Send request" }}
                         </button>

@@ -1,11 +1,21 @@
+/* =========================================================
+   NIGHTSHIFT STYLES
+   ========================================================= */
+
+
+/* ---------- 1. Colour palettes ----------
+   Every colour below comes from these variables.
+   .app is Work (purple), .app.home is Home (teal).
+   Change a colour here and it changes everywhere. */
+
 .app {
-    --deep: #1b0f4b;
-    --tile: #33227a;
-    --accent: #ff8fa8;
-    --soft: #d3c9f5;
-    --card: #f3f0fb;
-    --count: #3a1fa8;
-    --ink: #170d38;
+    --deep: #1b0f4b;    /* header background */
+    --tile: #33227a;    /* tiles and nav buttons */
+    --accent: #ff8fa8;  /* selected things */
+    --soft: #d3c9f5;    /* quiet text on the dark header */
+    --card: #f3f0fb;    /* light panels on the white page */
+    --count: #3a1fa8;   /* strong colour on the white page */
+    --ink: #170d38;     /* main text */
     min-height: 100vh;
     transition: background 0.3s;
 }
@@ -20,6 +30,9 @@
     --ink: #0a2b28;
 }
 
+
+/* ---------- 2. Page basics ---------- */
+
 body {
     margin: 0;
     font-family: "Hanken Grotesk", system-ui, sans-serif;
@@ -27,102 +40,23 @@ body {
     color: var(--ink);
 }
 
-header {
-    background: var(--deep);
-    color: #ffffff;
-    padding: 32px 24px;
-}
-
-h1 {
-    margin: 0 0 4px;
-    font-size: 48px;
-}
-
-h2{
+h2 {
     margin: 0 0 20px;
     font-weight: 400;
     color: var(--soft);
 }
 
-nav button {
-    font: inherit;
-    font-size: 17px;
-    padding: 10px 20px;
-    margin-right: 6px;
-    border: 0;
-    border-radius: 10px;
-    background: var();
+.hidden {
+    display: none;
+}
+
+
+/* ---------- 3. Header (the dark top section) ---------- */
+
+header {
+    background: var(--deep);
     color: #ffffff;
-    cursor: pointer;
-}
-
-nav button.active {
-    background: var(--accent);
-    color: var(--ink);
-}
-
-.grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 14px;
-    padding: 24px;
-}
-
-.card {
-    background: var(--card);
-    border-radius: 14px;
-    padding: 20px;
-}
-
-.count {
-    font-size: 40px;
-    font-weight: 700;
-    color: var(--count);
-}
-
-.card h3 {
-    margin: 6px 0 2px;
-}
-
-.card p {
-    margin: 0;
-    color: #574e74;
-}
-
-.items {
-    list-style: none;
-    margin: 16px 0 0;
-    padding: 0;
-}
-
-.items li {
-    border-top: 1px solid rgba(0, 0, 0, 0.08);
-    padding: 10px 0;
-}
-
-.items strong {
-    display: block;
-    font-size: 15px;
-}
-
-.items span {
-    font-size: 14px;
-    color: var(--count);
-}
-
-.clear {
-    margin: 16px 0 0;
-    font-weight: 700;
-    color: var(--count);
-}
-
-nav {
-    margin-bottom: 24px;
-}
-
-nav button span {
-    opacity: 0.7;
-    margin-left: 4px;
+    padding: 32px 24px;
 }
 
 .brand {
@@ -132,7 +66,40 @@ nav button span {
 
 header h1 {
     margin: 4px 0 24px;
+    font-size: 48px;
 }
+
+
+/* ---------- 4. Nav: Work / Home / Requests buttons ---------- */
+
+nav {
+    margin-bottom: 24px;
+}
+
+nav button {
+    font: inherit;
+    font-size: 17px;
+    padding: 10px 20px;
+    margin-right: 6px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--tile);
+    color: #ffffff;
+    cursor: pointer;
+}
+
+nav button.active {
+    background: var(--accent);
+    color: var(--ink);
+}
+
+nav button span {          /* the number next to Work and Home */
+    opacity: 0.7;
+    margin-left: 4px;
+}
+
+
+/* ---------- 5. Agent tiles ---------- */
 
 .tiles {
     display: grid;
@@ -154,7 +121,7 @@ header h1 {
     gap: 6px;
 }
 
-.tile.active {
+.tile.active {             /* the tile you've tapped to filter */
     background: var(--accent);
     color: var(--ink);
 }
@@ -170,17 +137,111 @@ header h1 {
     font-weight: 700;
 }
 
+/* "Ran 3 h ago" line, red when an agent is overdue */
+.tile-ran {
+    font-size: 13px;
+    opacity: 0.8;
+}
+
+.tile-ran.stale {
+    opacity: 1;
+    font-weight: 700;
+    color: #ffb9c8;
+}
+
+.tile.active .tile-ran.stale {
+    color: #9c1d3a;
+}
+
+
+/* ---------- 6. Connect box and "Connected to" line ---------- */
+
+.status {
+    margin: 20px 0 0;
+    color: var(--soft);
+    font-size: 15px;
+}
+
+.connect p {
+    margin: 20px 0 6px;
+    color: var(--soft);
+}
+
+.connect input {
+    display: block;
+    font: inherit;
+    font-size: 16px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 0;
+    width: 100%;
+    max-width: 360px;
+    margin: 6px 0;
+}
+
+.status button,
+.connect button {
+    font: inherit;
+    font-size: 15px;
+    margin-left: 8px;
+    padding: 6px 12px;
+    border: 1px solid var(--soft);
+    border-radius: 8px;
+    background: none;
+    color: #ffffff;
+    cursor: pointer;
+}
+
+.connect button {
+    margin: 6px 0 0;
+}
+
+.connect-error {
+    color: #ffb9c8;
+    font-weight: 700;
+}
+
+
+/* ---------- 7. Main page area (the white section) ---------- */
+
 main {
     max-width: 900px;
     margin: 0 auto;
     padding: 32px 24px 56px;
 }
 
-.queue-title {
+.queue-title {             /* "Waiting for your OK", "Ask an agent", etc. */
     margin: 0 0 16px;
     color: var(--ink);
     font-weight: 700;
 }
+
+/* Messages: red for errors, soft panel for notices */
+.load-error {
+    background: #ffe3e9;
+    color: #6b0f24;
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin: 0 0 20px;
+}
+
+.notice {
+    background: var(--card);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin: 0 0 20px;
+}
+
+.all-clear {
+    padding: 40px 20px;
+    text-align: center;
+    background: var(--card);
+    border-radius: 12px;
+    font-size: 18px;
+}
+
+
+/* ---------- 8. "Waiting for your OK" list ---------- */
 
 .queue {
     list-style: none;
@@ -193,7 +254,7 @@ main {
     border-bottom: 1px solid rgba(0, 0, 0, 0.12);
 }
 
-.queue-head {
+.queue-head {              /* the row you tap to open an item */
     font: inherit;
     width: 100%;
     text-align: left;
@@ -218,12 +279,16 @@ main {
     font-size: 18px;
 }
 
-.queue-text span {
+.queue-text span {         /* "Email, from Sarah" line */
     color: var(--count);
     font-size: 15px;
 }
 
-.tag {
+.queue-item.open .queue-head strong {
+    color: var(--count);
+}
+
+.tag {                     /* little label like "Reply needed" */
     flex: none;
     font-size: 14px;
     font-weight: 700;
@@ -232,9 +297,8 @@ main {
     background: var(--card);
 }
 
-.queue-item.open .queue-head strong {
-    color: var(--count);
-}
+
+/* ---------- 9. An opened item: details and buttons ---------- */
 
 .more {
     padding: 0 0 20px;
@@ -245,7 +309,7 @@ main {
     max-width: 64ch;
 }
 
-.more a {
+.more a {                  /* "Open it" */
     display: inline-block;
     padding: 10px 18px;
     border-radius: 8px;
@@ -255,15 +319,24 @@ main {
     text-decoration: none;
 }
 
-.all-clear {
-    padding: 40px 20px;
-    text-align: center;
-    background: var(--card);
-    border-radius: 12px;
-    font-size: 18px;
+.more .send {              /* "Approve and send" */
+    font: inherit;
+    font-weight: 700;
+    padding: 10px 18px;
+    margin-right: 8px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--deep);
+    color: #ffffff;
+    cursor: pointer;
 }
 
-.more .done {
+.more .send:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.more .done {              /* "Done" */
     font: inherit;
     font-weight: 700;
     padding: 10px 18px;
@@ -274,6 +347,47 @@ main {
     color: var(--count);
     cursor: pointer;
 }
+
+
+/* ---------- 10. Editable email drafts ---------- */
+
+.draft {
+    display: block;
+    background: var(--card);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin: 0 0 14px;
+}
+
+.draft-label {
+    display: block;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--count);
+    margin-bottom: 6px;
+}
+
+.draft textarea {
+    font: inherit;
+    font-size: 16px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 12px;
+    border: 1px solid var(--count);
+    border-radius: 8px;
+    background: #ffffff;
+    color: var(--ink);
+    resize: vertical;
+}
+
+.gap-note {                /* "Fill in the [CHECK] bits..." */
+    color: #9c1d3a;
+    font-weight: 700;
+    margin: 0 0 12px;
+}
+
+
+/* ---------- 11. "Marked done on this device" note ---------- */
 
 .done-note {
     margin-top: 24px;
@@ -291,53 +405,152 @@ main {
     cursor: pointer;
 }
 
-nav button {
-    background: var(--tile);
-    color: #ffffff;
+
+/* ---------- 12. Requests tab ---------- */
+
+/* Calendar / Email / Other pills */
+.kinds {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
 }
 
-nav button.active {
-    background: var(--accent);
-    color: var(--ink);
-}
-
-.status {
-    margin: 20px 0 0;
-    color: var(--soft);
-    font-size: 15px;
-}
-
-.status button,
-.connect button {
+.kinds button {
     font: inherit;
-    font-size: 15px;
-    margin-left: 8px;
-    padding: 6px 12px;
-    border: 1px solid var(--soft);
-    border-radius: 8px;
-    background: none;
+    font-weight: 600;
+    padding: 9px 18px;
+    border-radius: 999px;
+    border: 2px solid var(--count);
+    background: transparent;
+    color: var(--count);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, transform 0.15s;
+}
+
+.kinds button:hover {
+    transform: translateY(-1px);
+}
+
+.kinds button.active {
+    background: var(--count);
     color: #ffffff;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+}
+
+/* The box you type the request into */
+.requests textarea {
+    font: inherit;
+    font-size: 16px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 14px;
+    margin: 14px 0 10px;
+    border: 2px solid var(--card);
+    border-radius: 14px;
+    background: #ffffff;
+    color: var(--ink);
+    resize: vertical;
+}
+
+.requests textarea:focus {
+    outline: none;
+    border-color: var(--count);
+}
+
+/* "Add images" button and the image chips */
+.attach-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 18px;
+}
+
+.attach {
+    font-weight: 600;
+    padding: 8px 16px;
+    border-radius: 999px;
+    border: 2px dashed var(--count);
+    color: var(--count);
     cursor: pointer;
 }
 
-.connect input {
-    font: inherit;
-    font-size: 16px;
-    padding: 10px 12px;
-    border-radius: 8px;
-    border: 0;
-    width: 100%;
-    max-width: 360px;
-    margin: 6px 0;
+.attach input {            /* hides the browser's plain file button */
+    display: none;
 }
 
-.load-error {
-    background: #ffe3e9;
-    color: #6b0f24;
-    border-radius: 10px;
-    padding: 14px 16px;
-    margin: 0 0 20px;
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 6px 6px 12px;
+    border-radius: 999px;
+    background: var(--card);
+    font-size: 14px;
 }
+
+.chip button {             /* the x that removes an image */
+    border: 0;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--count);
+    color: #ffffff;
+    line-height: 1;
+    cursor: pointer;
+}
+
+/* The big "Send request" button */
+.requests .send {
+    font: inherit;
+    font-size: 17px;
+    font-weight: 700;
+    padding: 14px 30px;
+    margin-bottom: 24px;
+    border: 0;
+    border-radius: 14px;
+    background: linear-gradient(135deg, var(--deep), var(--count));
+    color: #ffffff;
+    cursor: pointer;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+    transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.requests .send:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.3);
+}
+
+.requests .send:active {
+    transform: translateY(0);
+}
+
+.requests .send:disabled {
+    opacity: 0.5;
+    cursor: default;
+    transform: none;
+}
+
+/* Each row in "Recent requests" */
+.request-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 0;
+}
+
+.request-item a {          /* "See reply" */
+    font-weight: 700;
+    color: var(--count);
+}
+
+.tag.finished {            /* "Done" requests look quieter */
+    opacity: 0.6;
+}
+
+
+/* ---------- 13. Phones (screens under 600px wide) ----------
+   Keep this at the end, so it wins over the rules above. */
 
 @media (max-width: 600px) {
     header {
@@ -359,136 +572,8 @@ nav button.active {
     .queue-head {
         flex-wrap: wrap;
     }
+
+    .requests .send {
+        width: 100%;
+    }
 }
-
-.notice {
-    background: var(--card);
-    border-radius: 10px;
-    padding: 14px 16px;
-    margin: 0 0 20px;
-}
-
-.draft {
-    background: var(--card);
-    border-radius: 10px;
-    padding: 14px 16px;
-    margin: 0 0 14px;
-}
-
-.draft-label {
-    display: block;
-    font-size: 14px;
-    font-weight: 700;
-    color: var(--count);
-    margin-bottom: 6px;
-}
-
-.draft p {
-    white-space: pre-line;
-    margin: 0;
-}
-
-.more .send {
-    font: inherit;
-    font-weight: 700;
-    padding: 10px 18px;
-    margin-right: 8px;
-    border: 0;
-    border-radius: 8px;
-    background: var(--deep);
-    color: #ffffff;
-    cursor: pointer;
-}
-
-.draft textarea {
-    font: inherit;
-    font-size: 16px;
-    width: 100%;
-    box-sizing: border-box;
-    padding: 12px;
-    border: 1px solid var(--count);
-    border-radius: 8px;
-    background: #ffffff;
-    color: var(--ink);
-    resize: vertical;
-}
-
-.gap-note {
-    color: #9c1d3a;
-    font-weight: 700;
-    margin: 0 0 12px;
-}
-
-.more .send:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-}
-
-.connect p {
-    margin: 20px 0 6px;
-    color: var(--soft);
-}
-
-.connect input {
-    display: block;
-}
-
-.connect button {
-    margin: 6px 0 0;
-}
-
-.connect-error {
-    color: #ffb9c8;
-    font-weight: 700;
-}
-
-.tile-ran {
-    font-size: 13px;
-    opacity: 0.8;
-}
-
-.tile-ran.stale {
-    opacity: 1;
-    font-weight: 700;
-    color: #ffb9c8;
-}
-
-.tile.active .tile-ran.stale {
-    color: #9c1d3a;
-}
-
-.hidden { display: none; }
-
-.requests textarea {
-    width: 100%;
-    box-sizing: border-box;
-    font: inherit;
-    padding: 12px;
-    border-radius: 12px;
-    border: none;
-    margin: 10px 0;
-}
-
-.kinds { display: flex; gap: 8px; flex-wrap: wrap; }
-
-.kinds button {
-    font: inherit;
-    padding: 8px 14px;
-    border-radius: 999px;
-    border: 2px solid currentColor;
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
-}
-
-.kinds button.active { background: #fff; color: #222; }
-
-.request-item {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 14px;
-}
-
-.request-item .queue-text { flex: 1; }
-.tag.finished { opacity: 0.6; }
