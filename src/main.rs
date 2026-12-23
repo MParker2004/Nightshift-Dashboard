@@ -40,6 +40,8 @@ struct Action {
 struct Agent {
     name: String,
     mode: Mode,
+    updated: Option<String>,
+    expect_every_hours: Option<f64>,
     #[serde(default)]
     items: Vec<Item>,
 }
@@ -119,6 +121,28 @@ async fn send_action(connection: Connection, action: Action) -> Result<(), Strin
         403 | 404 => Err(String::from("Your key can't write to the data repo. Make a key with Contents: Read and write.")),
         code => Err(format!("GitHub said no (error {code}).")),
     }
+}
+
+fn last_ran(agent: &Agent) -> (String, bool) {
+    let expect_hours = agent.expect_every_hours.unwrap_or(26.0);
+    let Some(updated) = &agent.updated else {
+        return (String::from("Hasn't reported yet"), true);
+    };
+    let then = js_sys::Date::parse(updated);
+    if then.is_nan() {
+        return (String::from("Last run unknown"), true);
+    }
+    let minutes = ((js_sys::Date::now() - then) / 60_000.0).max(0.0);
+    let text = if minutes < 2.0 {
+        String::from("Ran just now")
+    } else if minutes < 60.0 {
+        format!("Ran {} min ago", minutes as u64)
+    } else if minutes < 48.0 * 60.0 {
+        format!("Ran {} h ago", (minutes / 60.0) as u64)
+    } else {
+        format!("Ran {} days ago", (minutes / 1440.0) as u64)
+    };
+    (text, minutes > expect_hours * 60.0)
 }
 
 fn agent_count(agent: &Agent) -> usize {
@@ -295,6 +319,7 @@ fn App() -> impl IntoView {
                             .filter(|agent| agent.mode == mode.get())
                             .map(|agent| {
                                 let count = agent_count(&agent);
+                                let (ran, stale) = last_ran(&agent);
                                 let name = agent.name.clone();
                                 let check_name = agent.name.clone();
                                 let is_selected = move || selected.get() == Some(check_name.clone());
@@ -312,6 +337,7 @@ fn App() -> impl IntoView {
                                     >
                                         <span class="tile-count">{count}</span>
                                         <span class="tile-name">{agent.name}</span>
+                                        <span class="tile-ran" class:stale=stale>{ran}</span>
                                     </button>
                                 }
                             })
