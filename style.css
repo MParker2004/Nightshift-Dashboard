@@ -456,3 +456,39 @@ nav button.active {
 .tile.active .tile-ran.stale {
     color: #9c1d3a;
 }
+
+.hidden { display: none; }
+
+.requests textarea {
+    width: 100%;
+    box-sizing: border-box;
+    font: inherit;
+    padding: 12px;
+    border-radius: 12px;
+    border: none;
+    margin: 10px 0;
+}
+
+.kinds { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.kinds button {
+    font: inherit;
+    padding: 8px 14px;
+    border-radius: 999px;
+    border: 2px solid currentColor;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.kinds button.active { background: #fff; color: #222; }
+
+.request-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px;
+}
+
+.request-item .queue-text { flex: 1; }
+.tag.finished { opacity: 0.6; }

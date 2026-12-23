@@ -46,6 +46,16 @@ struct Agent {
     items: Vec<Item>,
 }
 
+#[derive(Clone, Deserialize)]
+struct Request {
+    number: u64,
+    title: String,
+    state: String,
+    html_url: String,
+}
+
+const REQUEST_KINDS: [&str; 3] = ["Calendar", "Application", "Other"];
+
 #[derive(Clone, PartialEq)]
 struct Connection {
     repo: String,
@@ -123,6 +133,54 @@ async fn send_action(connection: Connection, action: Action) -> Result<(), Strin
     }
 }
 
+async fn load_requests(connection: Option<Connection>) -> Result<Vec<Request>, String> {
+    let Some(Connection { repo, token }) = connection else {
+        return Ok(Vec::new());
+    };
+    let response = gloo_net::http::Request::get(&format!(
+        "https://api.github.com/repos/{repo}/issues?state=all&per_page=15"
+    ))
+    .header("Authorization", &format!("Bearer {token}"))
+    .header("Accept", "application/vnd.github+json")
+    .send()
+    .await
+    .map_err(|_| String::from("Couldn't reach GitHub. Check your connection."))?;
+    match response.status() {
+        200 => {}
+        401 => return Err(String::from("Your key was refused. It may have expired.")),
+        403 | 404 => return Err(String::from("Your key can't see requests. Give it Issues: Read and write.")),
+        code => return Err(format!("GitHub said no (error {code}).")),
+    }
+    let all = response
+        .json::<Vec<Request>>()
+        .await
+        .map_err(|_| String::from("Couldn't read the list of requests."))?;
+    Ok(all.into_iter().filter(|request| request.title.starts_with("Request: ")).collect())
+}
+
+async fn send_request(connection: Connection, kind: String, text: String) -> Result<(), String> {
+    let Connection { repo, token } = connection;
+    let first_line: String = text.lines().next().unwrap_or("").chars().take(60).collect();
+    let body = serde_json::json!({
+        "title": format!("Request: {kind}: {first_line}"),
+        "body": text,
+    });
+    let response = gloo_net::http::Request::post(&format!("https://api.github.com/repos/{repo}/issues"))
+        .header("Authorization", &format!("Bearer {token}"))
+        .header("Accept", "application/vnd.github+json")
+        .json(&body)
+        .map_err(|_| String::from("Couldn't build the request."))?
+        .send()
+        .await
+        .map_err(|_| String::from("Couldn't reach GitHub. Check your connection."))?;
+    match response.status() {
+        201 => Ok(()),
+        401 => Err(String::from("Your key was refused. It may have expired.")),
+        403 | 404 | 410 => Err(String::from("Your key can't open requests. Give it Issues: Read and write.")),
+        code => Err(format!("GitHub said no (error {code}).")),
+    }
+}
+
 fn last_ran(agent: &Agent) -> (String, bool) {
     let expect_hours = agent.expect_every_hours.unwrap_or(26.0);
     let Some(updated) = &agent.updated else {
@@ -189,6 +247,45 @@ fn App() -> impl IntoView {
     let done_remote = LocalResource::new(move || load_done(connection()));
     let (notice, set_notice) = signal(None::<String>);
     let (edits, set_edits) = signal(HashMap::<String, String>::new());
+
+    let (on_requests, set_on_requests) = signal(false);
+    let (request_kind, set_request_kind) = signal(String::from(REQUEST_KINDS[0]));
+    let (request_text, set_request_text) = signal(String::new());
+    let (request_note, set_request_note) = signal(None::<String>);
+    let (sending, set_sending) = signal(false);
+    let (refresh, set_refresh) = signal(0u32);
+    let requests = LocalResource::new(move || {
+        refresh.track();
+        load_requests(connection())
+    });
+
+    let submit_request = move |_| {
+        let text = request_text.get().trim().to_string();
+        if text.is_empty() {
+            set_request_note.set(Some(String::from("Write what you'd like done first.")));
+            return;
+        }
+        let current = match (repo.get_untracked(), token.get_untracked()) {
+            (Some(repo), Some(token)) => Connection { repo, token },
+            _ => {
+                set_request_note.set(Some(String::from("Connect your data repo to send requests.")));
+                return;
+            }
+        };
+        let kind = request_kind.get_untracked();
+        set_sending.set(true);
+        leptos::task::spawn_local(async move {
+            match send_request(current, kind, text).await {
+                Ok(()) => {
+                    set_request_text.set(String::new());
+                    set_request_note.set(Some(String::from("Sent. The agent will pick it up in a minute or two.")));
+                    set_refresh.update(|n| *n += 1);
+                }
+                Err(message) => set_request_note.set(Some(message)),
+            }
+            set_sending.set(false);
+        });
+    };
 
     let load_error = move || match agents.get() {
         Some(Err(message)) => Some(message),
@@ -265,6 +362,7 @@ fn App() -> impl IntoView {
     };
 
     let pick_mode = move |new_mode: Mode| {
+        set_on_requests.set(false);
         set_mode.set(new_mode);
         set_selected.set(None);
         set_open.set(None);
@@ -302,13 +400,17 @@ fn App() -> impl IntoView {
             <header>
                 <nav>
                     <button
-                        class:active=move || mode.get() == Mode::Work
+                        class:active=move || !on_requests.get() && mode.get() == Mode::Work
                         on:click=move |_| pick_mode(Mode::Work)
                     >"Work " <span>{move || total(Mode::Work)}</span></button>
                     <button
-                        class:active=move || mode.get() == Mode::Home
+                        class:active=move || !on_requests.get() && mode.get() == Mode::Home
                         on:click=move |_| pick_mode(Mode::Home)
                     >"Home " <span>{move || total(Mode::Home)}</span></button>
+                    <button
+                        class:active=move || on_requests.get()
+                        on:click=move |_| set_on_requests.set(true)
+                    >"Requests"</button>
                 </nav>
                 <p class="brand">"Nightshift"</p>
                 <h1>{headline}</h1>
@@ -378,6 +480,69 @@ fn App() -> impl IntoView {
                 }}
             </header>
             <main>
+                {move || on_requests.get().then(|| view! {
+                    <section class="requests">
+                        <h2 class="queue-title">"Ask an agent"</h2>
+                        <div class="kinds">
+                            {REQUEST_KINDS
+                                .iter()
+                                .map(|kind| {
+                                    let kind = *kind;
+                                    view! {
+                                        <button
+                                            class:active=move || request_kind.get() == kind
+                                            on:click=move |_| set_request_kind.set(String::from(kind))
+                                        >{kind}</button>
+                                    }
+                                })
+                                .collect_view()}
+                        </div>
+                        <textarea
+                            rows="6"
+                            placeholder="e.g. Add the QUEENZ tour dates from the schedule in my Drive to my Work calendar"
+                            prop:value=move || request_text.get()
+                            on:input=move |ev| set_request_text.set(event_target_value(&ev))
+                        ></textarea>
+                        <button class="send" disabled=move || sending.get() on:click=submit_request>
+                            {move || if sending.get() { "Sending..." } else { "Send request" }}
+                        </button>
+                        {move || request_note.get().map(|message| view! { <p class="notice">{message}</p> })}
+                        <h2 class="queue-title">"Recent requests"</h2>
+                        {move || match requests.get() {
+                            None => view! { <p class="all-clear">"Loading..."</p> }.into_any(),
+                            Some(Err(message)) => view! { <p class="load-error">{message}</p> }.into_any(),
+                            Some(Ok(list)) if list.is_empty() => view! { <p class="all-clear">"No requests yet."</p> }.into_any(),
+                            Some(Ok(list)) => view! {
+                                <ul class="queue">
+                                    {list
+                                        .into_iter()
+                                        .map(|request| {
+                                            let finished = request.state == "closed";
+                                            let title = request.title.trim_start_matches("Request: ").to_string();
+                                            let link = Some(request.html_url).filter(|url| url.starts_with("https://"));
+                                            view! {
+                                                <li class="queue-item request-item">
+                                                    <span class="queue-text">
+                                                        <strong>{title}</strong>
+                                                        <span>"#" {request.number}</span>
+                                                    </span>
+                                                    <span class="tag" class:finished=finished>
+                                                        {if finished { "Done" } else { "Waiting" }}
+                                                    </span>
+                                                    {link.map(|url| view! {
+                                                        <a href=url target="_blank" rel="noopener noreferrer">"See reply"</a>
+                                                    })}
+                                                </li>
+                                            }
+                                        })
+                                        .collect_view()}
+                                </ul>
+                            }
+                            .into_any(),
+                        }}
+                    </section>
+                })}
+                <div class="queue-page" class:hidden=move || on_requests.get()>
                 {move || load_error().map(|message| view! { <p class="load-error">{message}</p> })}
                 {move || notice.get().map(|message| view! { <p class="notice">{message}</p> })}
                 <h2 class="queue-title">"Waiting for your OK"</h2>
@@ -515,6 +680,7 @@ fn App() -> impl IntoView {
                         <button on:click=clear_done>"Show them again"</button>
                     </p>
                 })}
+                </div>
             </main>
         </div>
     }
