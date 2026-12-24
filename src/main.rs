@@ -7,6 +7,8 @@ use std::collections::{HashMap, HashSet};
 const TOKEN_KEY: &str = "nightshift-token";
 const REPO_KEY: &str = "nightshift-repo";
 const DONE_KEY: &str = "nightshift-done";
+const APPROVED_KEY: &str = "nightshift-approved";
+const EDITS_KEY: &str = "nightshift-edits";
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]
 enum Mode {
@@ -76,8 +78,9 @@ struct Request {
     html_url: String,
 }
 
-const REQUEST_KINDS: [&str; 3] = ["Calendar", "Email", "Other"];
-const MAX_IMAGES: usize = 5;
+const REQUEST_KINDS: [&str; 4] = ["Calendar", "Email", "Application", "Other"];
+const REQUESTS_AGENT: &str = "Requests";
+const MAX_IMAGES: usize = 6;
 const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 
 #[derive(Clone)]
@@ -201,7 +204,7 @@ async fn upload_image(connection: &Connection, path: &str, bytes: &[u8]) -> Resu
     let Connection { repo, token } = connection;
     let content = base64::engine::general_purpose::STANDARD.encode(bytes);
     let body = serde_json::json!({
-        "message": "Nightshift: image for a request",
+        "message": "Nightshift: file for a request",
         "content": content,
     });
     let response = gloo_net::http::Request::put(&format!("https://api.github.com/repos/{repo}/contents/{path}"))
@@ -211,11 +214,11 @@ async fn upload_image(connection: &Connection, path: &str, bytes: &[u8]) -> Resu
         .map_err(|_| String::from("Couldn't build the upload."))?
         .send()
         .await
-        .map_err(|_| String::from("Couldn't upload an image. Check your connection."))?;
+        .map_err(|_| String::from("Couldn't upload a file. Check your connection."))?;
     match response.status() {
         200 | 201 => Ok(()),
-        413 | 422 => Err(String::from("An image was too big to upload.")),
-        code => Err(format!("An image couldn't be uploaded (error {code}).")),
+        413 | 422 => Err(String::from("A file was too big to upload.")),
+        code => Err(format!("A file couldn't be uploaded (error {code}).")),
     }
 }
 
@@ -231,7 +234,7 @@ async fn send_request(connection: Connection, kind: String, text: String, images
     let first_line: String = text.lines().next().unwrap_or("").chars().take(60).collect();
     let mut full_text = text;
     if !paths.is_empty() {
-        full_text.push_str("\n\nAttached images (in this repo):");
+        full_text.push_str("\n\nAttached files (in this repo):");
         for path in &paths {
             full_text.push_str(&format!("\n- {path}"));
         }
@@ -254,6 +257,42 @@ async fn send_request(connection: Connection, kind: String, text: String, images
         403 | 404 | 410 => Err(String::from("Your key can't open requests. Give it Issues: Read and write.")),
         code => Err(format!("GitHub said no (error {code}).")),
     }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Ticked {
+    agent: String,
+    draft_id: String,
+    original: String,
+}
+
+fn valid_email(address: &str) -> bool {
+    let Some((name, domain)) = address.split_once('@') else { return false };
+    !name.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && !address.chars().any(|c| c.is_whitespace() || c == ',' || c == ';')
+        && address.matches('@').count() == 1
+}
+
+async fn send_batch(connection: Connection, batch: Vec<(String, Ticked, String)>) -> Result<usize, String> {
+    let mut sent = 0;
+    for (key, ticked, text) in batch {
+        let action = Action {
+            kind: String::from("send"),
+            agent: ticked.agent,
+            item: key,
+            draft_id: Some(ticked.draft_id),
+            text: Some(text),
+            at: String::from(js_sys::Date::new_0().to_iso_string()),
+        };
+        send_action(connection.clone(), action).await?;
+        sent += 1;
+    }
+    let plural = if sent == 1 { "email" } else { "emails" };
+    send_request(connection, String::from("Send"), format!("Send {sent} approved {plural}"), Vec::new()).await?;
+    Ok(sent)
 }
 
 fn last_ran(agent: &Agent) -> (String, bool) {
@@ -321,7 +360,10 @@ fn App() -> impl IntoView {
 
     let done_remote = LocalResource::new(move || load_done(connection()));
     let (notice, set_notice) = signal(None::<String>);
-    let (edits, set_edits) = signal(HashMap::<String, String>::new());
+    let (edits, set_edits) = signal(LocalStorage::get::<HashMap<String, String>>(EDITS_KEY).unwrap_or_default());
+    Effect::new(move |_| {
+        let _ = LocalStorage::set(EDITS_KEY, edits.get());
+    });
 
     let (on_requests, set_on_requests) = signal(false);
     let (request_kind, set_request_kind) = signal(String::from(REQUEST_KINDS[0]));
@@ -330,6 +372,13 @@ fn App() -> impl IntoView {
     let (sending, set_sending) = signal(false);
     let (refresh, set_refresh) = signal(0u32);
     let (images, set_images) = signal(Vec::<Attachment>::new());
+    let (to_address, set_to_address) = signal(String::new());
+    let (ticked, set_ticked) = signal(LocalStorage::get::<HashMap<String, Ticked>>(APPROVED_KEY).unwrap_or_default());
+    Effect::new(move |_| {
+        let _ = LocalStorage::set(APPROVED_KEY, ticked.get());
+    });
+    let (open_draft, set_open_draft) = signal(None::<String>);
+    let (batch_sending, set_batch_sending) = signal(false);
 
     let pick_images = move |ev: leptos::ev::Event| {
         use leptos::wasm_bindgen::JsCast;
@@ -340,7 +389,7 @@ fn App() -> impl IntoView {
         for index in 0..files.length() {
             let Some(file) = files.get(index) else { continue };
             if images.get_untracked().len() + (index as usize) >= MAX_IMAGES {
-                set_request_note.set(Some(format!("Up to {MAX_IMAGES} images per request.")));
+                set_request_note.set(Some(format!("Up to {MAX_IMAGES} files per request.")));
                 break;
             }
             if file.size() as usize > MAX_IMAGE_BYTES {
@@ -350,7 +399,7 @@ fn App() -> impl IntoView {
             let name = file.name();
             leptos::task::spawn_local(async move {
                 let Ok(buffer) = wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await else {
-                    set_request_note.set(Some(String::from("Couldn't read that image.")));
+                    set_request_note.set(Some(String::from("Couldn't read that file.")));
                     return;
                 };
                 let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
@@ -369,11 +418,23 @@ fn App() -> impl IntoView {
     });
 
     let submit_request = move |_| {
-        let text = request_text.get().trim().to_string();
-        if text.is_empty() {
-            set_request_note.set(Some(String::from("Write what you'd like done first.")));
-            return;
-        }
+        let kind = request_kind.get_untracked();
+        let notes = request_text.get().trim().to_string();
+        let text = if kind == "Application" {
+            let address = to_address.get().trim().to_string();
+            if !valid_email(&address) {
+                set_request_note.set(Some(String::from("Add the email address to send the application to.")));
+                return;
+            }
+            let notes = if notes.is_empty() { String::from("(No notes.)") } else { notes };
+            format!("To: {address}\n\n{notes}")
+        } else {
+            if notes.is_empty() {
+                set_request_note.set(Some(String::from("Write what you'd like done first.")));
+                return;
+            }
+            notes
+        };
         let current = match (repo.get_untracked(), token.get_untracked()) {
             (Some(repo), Some(token)) => Connection { repo, token },
             _ => {
@@ -381,7 +442,6 @@ fn App() -> impl IntoView {
                 return;
             }
         };
-        let kind = request_kind.get_untracked();
         let attached = images.get_untracked();
         set_sending.set(true);
         leptos::task::spawn_local(async move {
@@ -389,6 +449,7 @@ fn App() -> impl IntoView {
                 Ok(()) => {
                     set_request_text.set(String::new());
                     set_images.set(Vec::new());
+                    set_to_address.set(String::new());
                     set_request_note.set(Some(String::from("Sent. The agent will pick it up in a minute or two.")));
                     set_refresh.update(|n| *n += 1);
                 }
@@ -403,7 +464,7 @@ fn App() -> impl IntoView {
         _ => None,
     };
 
-    let all_agents = move || {
+    let every_agent = move || {
         let mut done = done.get();
         done.extend(done_remote.get().unwrap_or_default());
         agents
@@ -416,6 +477,31 @@ fn App() -> impl IntoView {
                 agent
             })
             .collect::<Vec<Agent>>()
+    };
+
+    let all_agents = move || {
+        let approved = ticked.get();
+        every_agent()
+            .into_iter()
+            .filter(|agent| agent.name != REQUESTS_AGENT)
+            .map(|mut agent| {
+                agent.items.retain(|item| !approved.contains_key(&item_key(&agent.name, item)));
+                agent
+            })
+            .collect::<Vec<Agent>>()
+    };
+
+    let request_drafts = move || {
+        let approved = ticked.get();
+        every_agent()
+            .into_iter()
+            .flat_map(|agent| {
+                let name = agent.name.clone();
+                agent.items.into_iter().map(move |item| (name.clone(), item))
+            })
+            .filter(|(_, item)| item.draft.is_some() && item.draft_id.is_some())
+            .filter(|(name, item)| name == REQUESTS_AGENT || approved.contains_key(&item_key(name, item)))
+            .collect::<Vec<(String, Item)>>()
     };
 
     let hide = move |key: String| {
@@ -450,6 +536,54 @@ fn App() -> impl IntoView {
                 Ok(()) => set_notice.set(None),
                 Err(message) => set_notice.set(Some(message)),
             }
+        });
+    };
+
+    let send_all = move |_| {
+        let current = match (repo.get_untracked(), token.get_untracked()) {
+            (Some(repo), Some(token)) => Connection { repo, token },
+            _ => {
+                set_request_note.set(Some(String::from("Connect your data repo to send emails.")));
+                return;
+            }
+        };
+        let current_edits = edits.get_untracked();
+        let mut batch = Vec::new();
+        let mut skipped = 0;
+        for (key, entry) in ticked.get_untracked() {
+            let text = current_edits.get(&key).cloned().unwrap_or_else(|| entry.original.clone());
+            if text.contains("[CHECK") {
+                skipped += 1;
+                continue;
+            }
+            batch.push((key, entry, text));
+        }
+        if batch.is_empty() {
+            set_request_note.set(Some(String::from("Fill in the [CHECK] bits first.")));
+            return;
+        }
+        set_batch_sending.set(true);
+        leptos::task::spawn_local(async move {
+            let keys: Vec<String> = batch.iter().map(|(key, _, _)| key.clone()).collect();
+            match send_batch(current, batch).await {
+                Ok(sent) => {
+                    for key in keys {
+                        hide(key.clone());
+                        set_ticked.update(|list| {
+                            list.remove(&key);
+                        });
+                        set_edits.update(|list| {
+                            list.remove(&key);
+                        });
+                    }
+                    let plural = if sent == 1 { "email" } else { "emails" };
+                    let extra = if skipped > 0 { format!(" {skipped} still had [CHECK] bits, so they're waiting.") } else { String::new() };
+                    set_request_note.set(Some(format!("Sending {sent} {plural} now. Watch Recent requests for the reply.{extra}")));
+                    set_refresh.update(|n| *n += 1);
+                }
+                Err(message) => set_request_note.set(Some(message)),
+            }
+            set_batch_sending.set(false);
         });
     };
 
@@ -608,22 +742,39 @@ fn App() -> impl IntoView {
                                 })
                                 .collect_view()}
                         </div>
+                        {move || (request_kind.get() == "Application").then(|| view! {
+                            <input
+                                class="to-address"
+                                type="email"
+                                placeholder="Send it to, e.g. jobs@theatre.co.uk"
+                                autocomplete="off"
+                                autocapitalize="off"
+                                spellcheck="false"
+                                prop:value=move || to_address.get()
+                                on:input=move |ev| set_to_address.set(event_target_value(&ev))
+                            />
+                        })}
                         <textarea
                             rows="6"
-                            placeholder="e.g. Add the QUEENZ tour dates from the schedule in my Drive to my Work calendar"
+                            placeholder=move || match request_kind.get().as_str() {
+                                "Calendar" => "e.g. Add the tour dates from the photo to my calendar",
+                                "Email" => "e.g. Email Sam at the Rep asking for the tech spec, and attach my CV",
+                                "Application" => "Your thoughts: the role, the link to the ad, what to mention, which CV to use",
+                                _ => "What would you like done?",
+                            }
                             prop:value=move || request_text.get()
                             on:input=move |ev| set_request_text.set(event_target_value(&ev))
                         ></textarea>
                         <div class="attach-row">
                             <label class="attach">
-                                "Add images"
-                                <input type="file" accept="image/*" multiple on:change=pick_images />
+                                "Add files"
+                                <input type="file" accept="image/*,.pdf,.doc,.docx" multiple on:change=pick_images />
                             </label>
                             {move || images.get().into_iter().enumerate().map(|(index, image)| view! {
                                 <span class="chip">
                                     {image.name}
                                     <button
-                                        aria-label="Remove image"
+                                        aria-label="Remove file"
                                         on:click=move |_| set_images.update(|list| {
                                             if index < list.len() {
                                                 list.remove(index);
@@ -637,6 +788,141 @@ fn App() -> impl IntoView {
                             {move || if sending.get() { "Sending..." } else { "Send request" }}
                         </button>
                         {move || request_note.get().map(|message| view! { <p class="notice">{message}</p> })}
+                        {move || matches!(request_kind.get().as_str(), "Email" | "Application").then(|| {
+                            let drafts = request_drafts();
+                            let ready = move || ticked.get().len();
+                            view! {
+                                <h2 class="queue-title">"Drafted emails"</h2>
+                                {if drafts.is_empty() {
+                                    view! { <p class="all-clear">"No drafts yet. Approved replies from your queue and drafts from requests appear here."</p> }.into_any()
+                                } else {
+                                    view! {
+                                        <ul class="queue drafts">
+                                            {drafts.into_iter().map(|(agent_name, item)| {
+                                                let key = item_key(&agent_name, &item);
+                                                let from_requests = agent_name == REQUESTS_AGENT;
+                                                let toggle_agent = agent_name.clone();
+                                                let original = item.draft.clone().unwrap_or_default();
+                                                let draft_id = item.draft_id.clone().unwrap_or_default();
+                                                let open_key = key.clone();
+                                                let click_key = key.clone();
+                                                let tag_key = key.clone();
+                                                let body = item.body.clone();
+                                                let link = item.link.clone().filter(|url| url.starts_with("https://"));
+                                                let is_open = move || open_draft.get() == Some(open_key.clone());
+                                                let is_open_class = is_open.clone();
+                                                view! {
+                                                    <li class="queue-item" class:open=is_open_class>
+                                                        <button
+                                                            class="queue-head"
+                                                            on:click=move |_| {
+                                                                if open_draft.get() == Some(click_key.clone()) {
+                                                                    set_open_draft.set(None);
+                                                                } else {
+                                                                    set_open_draft.set(Some(click_key.clone()));
+                                                                }
+                                                            }
+                                                        >
+                                                            <span class="queue-text">
+                                                                <strong>{item.title}</strong>
+                                                                <span>{if from_requests { String::new() } else { format!("{agent_name}, ") }}{item.detail}</span>
+                                                            </span>
+                                                            {move || if ticked.get().contains_key(&tag_key) {
+                                                                view! { <span class="tag ready">"✓ Approved"</span> }.into_any()
+                                                            } else {
+                                                                view! { <span class="tag">"Draft"</span> }.into_any()
+                                                            }}
+                                                        </button>
+                                                        {move || is_open().then(|| {
+                                                            let read_key = key.clone();
+                                                            let edit_key = key.clone();
+                                                            let toggle_key = key.clone();
+                                                            let show_key = key.clone();
+                                                            let done_key = key.clone();
+                                                            let start = original.clone();
+                                                            let original = original.clone();
+                                                            let draft_id = draft_id.clone();
+                                                            let toggle_agent = toggle_agent.clone();
+                                                            let current = move || edits.get().get(&read_key).cloned().unwrap_or_else(|| start.clone());
+                                                            let current_check = current.clone();
+                                                            let has_gaps = move || current_check().contains("[CHECK");
+                                                            let has_gaps_note = has_gaps.clone();
+                                                            let is_ticked = move || ticked.get().contains_key(&show_key);
+                                                            let is_ticked_label = is_ticked.clone();
+                                                            view! {
+                                                                <div class="more">
+                                                                    {body.clone().map(|text| view! { <p>{text}</p> })}
+                                                                    <label class="draft">
+                                                                        <span class="draft-label">"Edit it here if you like."</span>
+                                                                        <textarea
+                                                                            rows="10"
+                                                                            prop:value=current
+                                                                            on:input=move |ev| {
+                                                                                let value = event_target_value(&ev);
+                                                                                set_edits.update(|edits| {
+                                                                                    edits.insert(edit_key.clone(), value);
+                                                                                });
+                                                                            }
+                                                                        ></textarea>
+                                                                    </label>
+                                                                    {move || has_gaps_note().then(|| view! {
+                                                                        <p class="gap-note">"Fill in the [CHECK] bits before it can be approved."</p>
+                                                                    })}
+                                                                    <button
+                                                                        class="send"
+                                                                        class:ticked=is_ticked
+                                                                        disabled=has_gaps
+                                                                        on:click=move |_| {
+                                                                            let key = toggle_key.clone();
+                                                                            let entry = Ticked {
+                                                                                agent: toggle_agent.clone(),
+                                                                                draft_id: draft_id.clone(),
+                                                                                original: original.clone(),
+                                                                            };
+                                                                            set_ticked.update(|list| {
+                                                                                if list.remove(&key).is_none() {
+                                                                                    list.insert(key, entry);
+                                                                                }
+                                                                            });
+                                                                        }
+                                                                    >{move || if is_ticked_label() { "✓ Approved" } else { "Approve" }}</button>
+                                                                    {link.clone().map(|url| view! {
+                                                                        <a href=url target="_blank" rel="noopener noreferrer">"Open in Gmail"</a>
+                                                                    })}
+                                                                    <button
+                                                                        class="done"
+                                                                        on:click=move |_| {
+                                                                            set_ticked.update(|list| {
+                                                                                list.remove(&done_key);
+                                                                            });
+                                                                            if from_requests {
+                                                                                act("done", String::from(REQUESTS_AGENT), done_key.clone(), None, None);
+                                                                            }
+                                                                        }
+                                                                    >{if from_requests { "Remove" } else { "Back to queue" }}</button>
+                                                                </div>
+                                                            }
+                                                        })}
+                                                    </li>
+                                                }
+                                            }).collect_view()}
+                                        </ul>
+                                        <button
+                                            class="send send-all"
+                                            disabled=move || ready() == 0 || batch_sending.get()
+                                            on:click=send_all
+                                        >
+                                            {move || match (batch_sending.get(), ready()) {
+                                                (true, _) => String::from("Sending..."),
+                                                (false, 0) => String::from("Approve a draft to send it"),
+                                                (false, 1) => String::from("Send 1 approved email now"),
+                                                (false, n) => format!("Send {n} approved emails now"),
+                                            }}
+                                        </button>
+                                    }.into_any()
+                                }}
+                            }
+                        })}
                         <h2 class="queue-title">"Recent requests"</h2>
                         {move || match requests.get() {
                             None => view! { <p class="all-clear">"Loading..."</p> }.into_any(),
@@ -777,16 +1063,15 @@ fn App() -> impl IntoView {
                                                             let read_key = send_key.clone();
                                                             let check_key = send_key.clone();
                                                             let start = original.clone();
+                                                            let approve_original = original.clone();
                                                             let current = move || {
                                                                 edits.get().get(&read_key).cloned().unwrap_or_else(|| start.clone())
                                                             };
                                                             let current_for_check = current.clone();
-                                                            let current_for_send = current.clone();
                                                             let has_gaps = move || current_for_check().contains("[CHECK");
                                                             let has_gaps_note = has_gaps.clone();
                                                             let draft_id = draft_id.clone();
                                                             let send_agent = send_agent.clone();
-                                                            let send_key = send_key.clone();
                                                             view! {
                                                                 <label class="draft">
                                                                     <span class="draft-label">"Draft reply. Edit it here if you like."</span>
@@ -809,13 +1094,18 @@ fn App() -> impl IntoView {
                                                                         class="send"
                                                                         disabled=has_gaps
                                                                         on:click=move |_| {
-                                                                            let text = current_for_send();
-                                                                            set_edits.update(|edits| {
-                                                                                edits.remove(&check_key);
+                                                                            let entry = Ticked {
+                                                                                agent: send_agent.clone(),
+                                                                                draft_id: draft_id.clone(),
+                                                                                original: approve_original.clone(),
+                                                                            };
+                                                                            set_ticked.update(|list| {
+                                                                                list.insert(check_key.clone(), entry);
                                                                             });
-                                                                            act("send", send_agent.clone(), send_key.clone(), Some(draft_id.clone()), Some(text));
+                                                                            set_open.set(None);
+                                                                            set_notice.set(Some(String::from("Approved. Send it from Requests, under Email.")));
                                                                         }
-                                                                    >"Approve and send"</button>
+                                                                    >"Approve"</button>
                                                                 })}
                                                             }
                                                         })}
