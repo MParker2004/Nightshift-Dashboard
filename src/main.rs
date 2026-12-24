@@ -43,6 +43,7 @@ struct Action {
 enum Line {
     Text(String),
     Linked { text: String, link: String },
+    Row { text: String, value: String, when: Option<String> },
 }
 
 #[derive(Clone, Deserialize)]
@@ -50,6 +51,7 @@ struct Section {
     heading: String,
     #[serde(default)]
     lines: Vec<Line>,
+    total: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -72,6 +74,8 @@ struct Agent {
     updated: Option<String>,
     expect_every_hours: Option<f64>,
     brief: Option<Brief>,
+    #[serde(default)]
+    brief_only_when_selected: bool,
     avatar: Option<Avatar>,
     #[serde(default)]
     items: Vec<Item>,
@@ -87,6 +91,7 @@ struct Request {
 
 const REQUEST_KINDS: [&str; 4] = ["Calendar", "Email", "Application", "Other"];
 const REQUESTS_AGENT: &str = "Requests";
+const BILLS_AGENT: &str = "Bills";
 const MAX_IMAGES: usize = 6;
 const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 
@@ -1122,6 +1127,10 @@ fn App() -> impl IntoView {
                     all_agents()
                         .into_iter()
                         .filter(|agent| agent.mode == mode.get())
+                        .filter(|agent| match selected.get() {
+                            Some(name) => agent.name == name,
+                            None => !agent.brief_only_when_selected,
+                        })
                         .filter_map(|agent| {
                             let (ran, _) = last_ran(&agent);
                             agent.brief.map(|brief| (agent.name, ran, brief))
@@ -1130,6 +1139,7 @@ fn App() -> impl IntoView {
                             <section class="brief">
                                 <p class="brief-meta">{name} ", " {ran.to_lowercase()}</p>
                                 <h2 class="brief-title">{brief.title}</h2>
+                                <div class="brief-grid">
                                 {brief.sections.into_iter().map(|section| view! {
                                     <div class="brief-section">
                                         <h3>{section.heading}</h3>
@@ -1140,15 +1150,26 @@ fn App() -> impl IntoView {
                                                     <li><a href=link target="_blank" rel="noopener noreferrer">{text}</a></li>
                                                 }.into_any(),
                                                 Line::Linked { text, .. } => view! { <li>{text}</li> }.into_any(),
+                                                Line::Row { text, value, when } => view! {
+                                                    <li class="row">
+                                                        {when.map(|when| view! { <span class="row-when">{when}</span> })}
+                                                        <span class="row-text">{text}</span>
+                                                        <span class="row-value">{value}</span>
+                                                    </li>
+                                                }.into_any(),
                                             }).collect_view()}
                                         </ul>
+                                        {section.total.map(|total| view! {
+                                            <p class="brief-total"><span>"Total"</span><span>{total}</span></p>
+                                        })}
                                     </div>
                                 }).collect_view()}
+                                </div>
                             </section>
                         })
                         .collect_view()
                 }}
-                {move || (mode.get() == Mode::Home).then(|| view! {
+                {move || (mode.get() == Mode::Home && selected.get().as_deref() == Some(BILLS_AGENT)).then(|| view! {
                     <section class="add-bill" class:open=move || bill_open.get()>
                         <button class="add-bill-toggle" on:click=move |_| set_bill_open.update(|open| *open = !*open)>
                             {move || if bill_open.get() { "Close" } else { "+ Add a bill" }}
