@@ -153,6 +153,68 @@ nav button span {          /* the number next to Work and Home */
     color: #9c1d3a;
 }
 
+/* Agent avatars: little pixel creatures each agent designs for itself */
+.tile {
+    position: relative;
+}
+
+.avatar {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: 46px;
+    height: 46px;
+    shape-rendering: crispEdges;
+    overflow: visible;
+}
+
+.avatar .px { fill: #ff8a3d; }      /* "#" in the avatar: orange body */
+.avatar .light { fill: #ffc58f; }   /* "+" : lighter orange highlight */
+.avatar .eye { fill: #2a1205; }     /* "o" : eyes and dark details */
+
+.avatar .frame-two {
+    opacity: 0;
+}
+
+/* Two frames take turns, so the creature waves, plus a small bob */
+.avatar.animated {
+    animation: avatar-bob 2.4s ease-in-out infinite;
+}
+
+.avatar.animated .frame-one {
+    animation: avatar-frame-one 1.2s steps(1) infinite;
+    animation-delay: var(--delay);
+}
+
+.avatar.animated .frame-two {
+    animation: avatar-frame-two 1.2s steps(1) infinite;
+    animation-delay: var(--delay);
+}
+
+@keyframes avatar-frame-one {
+    0% { opacity: 1; }
+    50% { opacity: 0; }
+}
+
+@keyframes avatar-frame-two {
+    0% { opacity: 0; }
+    50% { opacity: 1; }
+}
+
+@keyframes avatar-bob {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-3px); }
+}
+
+/* Keep them still for anyone who has reduced motion turned on */
+@media (prefers-reduced-motion: reduce) {
+    .avatar.animated,
+    .avatar.animated .frame-one,
+    .avatar.animated .frame-two {
+        animation: none;
+    }
+}
+
 
 /* ---------- 6. Connect box and "Connected to" line ---------- */
 

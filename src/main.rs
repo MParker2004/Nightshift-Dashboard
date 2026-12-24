@@ -60,12 +60,19 @@ struct Brief {
 }
 
 #[derive(Clone, Deserialize)]
+struct Avatar {
+    #[serde(default)]
+    frames: Vec<Vec<String>>,
+}
+
+#[derive(Clone, Deserialize)]
 struct Agent {
     name: String,
     mode: Mode,
     updated: Option<String>,
     expect_every_hours: Option<f64>,
     brief: Option<Brief>,
+    avatar: Option<Avatar>,
     #[serde(default)]
     items: Vec<Item>,
 }
@@ -315,6 +322,66 @@ fn last_ran(agent: &Agent) -> (String, bool) {
         format!("Ran {} days ago", (minutes / 1440.0) as u64)
     };
     (text, minutes > expect_hours * 60.0)
+}
+
+const AVATAR_MAX: usize = 16;
+
+fn avatar_view(avatar: Avatar, name: &str) -> Option<impl IntoView + use<>> {
+    let frames: Vec<Vec<String>> = avatar
+        .frames
+        .into_iter()
+        .take(2)
+        .map(|frame| frame.into_iter().take(AVATAR_MAX).collect())
+        .filter(|frame: &Vec<String>| !frame.is_empty())
+        .collect();
+    let first = frames.first()?;
+    let width = frames
+        .iter()
+        .flat_map(|frame| frame.iter().map(|row| row.chars().count().min(AVATAR_MAX)))
+        .max()
+        .unwrap_or(0);
+    if width == 0 {
+        return None;
+    }
+    let height = first.len().max(frames.last().map(|f| f.len()).unwrap_or(0));
+    let delay = name.bytes().fold(0u32, |total, byte| total.wrapping_mul(31).wrapping_add(byte as u32)) % 900;
+    let animated = frames.len() == 2;
+    let groups = frames
+        .into_iter()
+        .enumerate()
+        .map(|(index, frame)| {
+            let pixels = frame
+                .into_iter()
+                .enumerate()
+                .flat_map(|(y, row)| {
+                    row.chars()
+                        .take(AVATAR_MAX)
+                        .enumerate()
+                        .filter_map(move |(x, c)| match c {
+                            '#' => Some((x, y, "px")),
+                            'o' => Some((x, y, "px eye")),
+                            '+' => Some((x, y, "px light")),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .map(|(x, y, class)| view! { <rect x=x y=y width="1" height="1" class=class /> })
+                .collect_view();
+            let class = if index == 0 { "frame frame-one" } else { "frame frame-two" };
+            view! { <g class=class>{pixels}</g> }
+        })
+        .collect_view();
+    Some(view! {
+        <svg
+            class="avatar"
+            class:animated=animated
+            viewBox=format!("0 0 {width} {height}")
+            style=format!("animation-delay: -{delay}ms; --delay: -{delay}ms")
+            aria-hidden="true"
+        >
+            {groups}
+        </svg>
+    })
 }
 
 fn agent_count(agent: &Agent) -> usize {
@@ -666,6 +733,7 @@ fn App() -> impl IntoView {
                             .filter(|agent| agent.mode == mode.get())
                             .map(|agent| {
                                 let count = agent_count(&agent);
+                                let avatar = agent.avatar.clone().and_then(|avatar| avatar_view(avatar, &agent.name));
                                 let (ran, stale) = last_ran(&agent);
                                 let name = agent.name.clone();
                                 let check_name = agent.name.clone();
@@ -682,6 +750,7 @@ fn App() -> impl IntoView {
                                             }
                                         }
                                     >
+                                        {avatar}
                                         <span class="tile-count">{count}</span>
                                         <span class="tile-name">{agent.name}</span>
                                         <span class="tile-ran" class:stale=stale>{ran}</span>
