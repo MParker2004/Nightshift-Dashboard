@@ -302,6 +302,43 @@ async fn send_batch(connection: Connection, batch: Vec<(String, Ticked, String)>
     Ok(sent)
 }
 
+const BILL_OFTEN: [&str; 5] = ["Monthly", "Weekly", "Quarterly", "Yearly", "One-off"];
+
+#[derive(Serialize)]
+struct NewBill {
+    name: String,
+    amount: f64,
+    due: String,
+    often: String,
+    added: String,
+}
+
+async fn save_bill(connection: Connection, bill: NewBill) -> Result<(), String> {
+    let Connection { repo, token } = connection;
+    let json = serde_json::to_string_pretty(&bill).map_err(|_| String::from("Couldn't build the bill."))?;
+    let content = base64::engine::general_purpose::STANDARD.encode(json);
+    let stamp = js_sys::Date::now() as u64;
+    let suffix = (js_sys::Math::random() * 1_000_000.0) as u64;
+    let url = format!("https://api.github.com/repos/{repo}/contents/bills/added-{stamp}-{suffix}.json");
+    let body = serde_json::json!({
+        "message": format!("Nightshift: add bill {}", bill.name),
+        "content": content,
+    });
+    let response = gloo_net::http::Request::put(&url)
+        .header("Authorization", &format!("Bearer {token}"))
+        .header("Accept", "application/vnd.github+json")
+        .json(&body)
+        .map_err(|_| String::from("Couldn't build the request."))?
+        .send()
+        .await
+        .map_err(|_| String::from("Couldn't reach GitHub. Check your connection."))?;
+    match response.status() {
+        200 | 201 => Ok(()),
+        401 => Err(String::from("Your key was refused. It may have expired.")),
+        code => Err(format!("The bill couldn't be saved (error {code}).")),
+    }
+}
+
 fn last_ran(agent: &Agent) -> (String, bool) {
     let expect_hours = agent.expect_every_hours.unwrap_or(26.0);
     let Some(updated) = &agent.updated else {
@@ -439,6 +476,13 @@ fn App() -> impl IntoView {
     let (sending, set_sending) = signal(false);
     let (refresh, set_refresh) = signal(0u32);
     let (images, set_images) = signal(Vec::<Attachment>::new());
+    let (bill_open, set_bill_open) = signal(false);
+    let (bill_name, set_bill_name) = signal(String::new());
+    let (bill_amount, set_bill_amount) = signal(String::new());
+    let (bill_due, set_bill_due) = signal(String::new());
+    let (bill_often, set_bill_often) = signal(String::from(BILL_OFTEN[0]));
+    let (bill_note, set_bill_note) = signal(None::<String>);
+    let (bill_saving, set_bill_saving) = signal(false);
     let (to_address, set_to_address) = signal(String::new());
     let (ticked, set_ticked) = signal(LocalStorage::get::<HashMap<String, Ticked>>(APPROVED_KEY).unwrap_or_default());
     Effect::new(move |_| {
@@ -651,6 +695,51 @@ fn App() -> impl IntoView {
                 Err(message) => set_request_note.set(Some(message)),
             }
             set_batch_sending.set(false);
+        });
+    };
+
+    let submit_bill = move |_| {
+        let name = bill_name.get().trim().to_string();
+        let amount_text = bill_amount.get().trim().trim_start_matches('£').replace(',', "");
+        let due = bill_due.get().trim().to_string();
+        if name.is_empty() || name.chars().count() > 60 {
+            set_bill_note.set(Some(String::from("Give the bill a name (up to 60 letters).")));
+            return;
+        }
+        let Some(amount) = amount_text.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0 && *n < 1_000_000.0) else {
+            set_bill_note.set(Some(String::from("Put the amount as a number, e.g. 12.99")));
+            return;
+        };
+        if due.is_empty() {
+            set_bill_note.set(Some(String::from("Pick the next date it's due.")));
+            return;
+        }
+        let current = match (repo.get_untracked(), token.get_untracked()) {
+            (Some(repo), Some(token)) => Connection { repo, token },
+            _ => {
+                set_bill_note.set(Some(String::from("Connect your data repo to save bills.")));
+                return;
+            }
+        };
+        let bill = NewBill {
+            name,
+            amount: (amount * 100.0).round() / 100.0,
+            due,
+            often: bill_often.get_untracked(),
+            added: String::from(js_sys::Date::new_0().to_iso_string()),
+        };
+        set_bill_saving.set(true);
+        leptos::task::spawn_local(async move {
+            match save_bill(current, bill).await {
+                Ok(()) => {
+                    set_bill_name.set(String::new());
+                    set_bill_amount.set(String::new());
+                    set_bill_due.set(String::new());
+                    set_bill_note.set(Some(String::from("Saved. Bills will add it on its next run.")));
+                }
+                Err(message) => set_bill_note.set(Some(message)),
+            }
+            set_bill_saving.set(false);
         });
     };
 
@@ -1059,6 +1148,50 @@ fn App() -> impl IntoView {
                         })
                         .collect_view()
                 }}
+                {move || (mode.get() == Mode::Home).then(|| view! {
+                    <section class="add-bill" class:open=move || bill_open.get()>
+                        <button class="add-bill-toggle" on:click=move |_| set_bill_open.update(|open| *open = !*open)>
+                            {move || if bill_open.get() { "Close" } else { "+ Add a bill" }}
+                        </button>
+                        {move || bill_open.get().then(|| view! {
+                            <div class="bill-form">
+                                <input
+                                    type="text"
+                                    placeholder="Name, e.g. Spotify"
+                                    prop:value=move || bill_name.get()
+                                    on:input=move |ev| set_bill_name.set(event_target_value(&ev))
+                                />
+                                <input
+                                    type="text"
+                                    inputmode="decimal"
+                                    placeholder="Amount, e.g. 11.99"
+                                    prop:value=move || bill_amount.get()
+                                    on:input=move |ev| set_bill_amount.set(event_target_value(&ev))
+                                />
+                                <input
+                                    type="date"
+                                    prop:value=move || bill_due.get()
+                                    on:input=move |ev| set_bill_due.set(event_target_value(&ev))
+                                />
+                                <div class="kinds">
+                                    {BILL_OFTEN.iter().map(|often| {
+                                        let often = *often;
+                                        view! {
+                                            <button
+                                                class:active=move || bill_often.get() == often
+                                                on:click=move |_| set_bill_often.set(String::from(often))
+                                            >{often}</button>
+                                        }
+                                    }).collect_view()}
+                                </div>
+                                <button class="send" disabled=move || bill_saving.get() on:click=submit_bill>
+                                    {move || if bill_saving.get() { "Saving..." } else { "Save bill" }}
+                                </button>
+                                {move || bill_note.get().map(|message| view! { <p class="notice">{message}</p> })}
+                            </div>
+                        })}
+                    </section>
+                })}
                 {move || notice.get().map(|message| view! { <p class="notice">{message}</p> })}
                 <h2 class="queue-title">"Waiting for your OK"</h2>
                 {move || {
